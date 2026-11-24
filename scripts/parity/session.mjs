@@ -75,6 +75,17 @@ write('session', {
   rowLoad: run(PL.rowLoad, times(N * 2, () => [r.pick(['pairs', 'single', 'pulley', 'none']), r.pick([0, 20, 45, 60, 61.3, 100, 140]), r.pick([0, 20, 45, U]), inv()])),
   dropGridAt: run((S, c, ws) => { const g = PL.dropGrid(S, c); return typeof g === 'function' ? ws.map(g) : { step: g } }, times(N * 2, () => { const S = state(); return [S, cfg(r.pick([...IDS.bar, IDS.db[0], IDS.bw[0], IDS.cable[0]])), [0, 10, 18, 33.3, 47.5, 61, 80]] })),
   sessionEnd: run((a, now, gap) => FW.sessionEnd(a, now, gap), times(N * 2, () => [active(state()), r.pick([1770000600000, 1770003600000, 1770090000000]), r.pick([U, 600000])])),
+  // Ticks near the 20-minute gap, with timed holds and cardio rows that run for minutes after their tick.
+  sessionEndGaps: run(FW.sessionEnd, times(N * 3, () => {
+    let t = 1770000000000
+    const rows = times(2 + Math.floor(r.next() * 6), () => {
+      t += r.pick([60000, 300000, 1150000, 1200000, 1250000, 1800000, 3600000])
+      const kind = r.pick(['reps', 'time', 'cardio', 'side'])
+      return kind === 'cardio' ? { min: r.pick([5, 20, 30]), done: true, at: t } : kind === 'time' ? { sec: r.pick([60, 600]), done: r.pick([true, false]), at: t }
+        : kind === 'side' ? { sides: { L: { sec: 300, done: true }, R: { sec: 300, done: false } }, at: t } : { w: 60, r: 5, done: true, at: r.pick([t, U, 'x']) }
+    })
+    return [{ entries: [{ sets: rows }] }, t + r.pick([0, 600000, 1300000, 7200000])]
+  })),
   buildCompletedWorkout: run((a, end, prs) => FW.buildCompletedWorkout(a, { end, prs }), times(N * 3, () => [active(state()), 1770003600000, r.pick([[], ['0025']])])),
   estimate1RM: run(OR.estimate1RM, times(N * 2, () => [r.pick([0, 20, 60, 62.5, 100, '80', -5, U]), r.pick([0, 1, 2, 5, 8, 10, 12, 13, 15, 16, 7.5, U]), r.pick([U, 'epley', 'brzycki', 'lombardi', 'oconner', 'mayhew', 'wathan', 'lander', 'weighted', 'x']), r.pick([U, null, 0, 1, 2, 3, -1])])),
   bestSetOf: run((a, k, f) => OR.bestSetOf(a.entries[k % Math.max(1, a.entries.length)], f), times(N * 2, () => [active(state()), r.pick([0, 1, 2]), r.pick([U, 'epley', 'weighted'])])),

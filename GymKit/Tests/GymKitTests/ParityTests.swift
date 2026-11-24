@@ -370,6 +370,7 @@ func undef(_ v: JSON?) -> JSON? { v }
         }
       },
       "sessionEnd": { c in JSON(c.arg(2).map { SS.sessionEnd(c.arg(0), now: JS.number(c.arg(1)), gap: JS.number($0)) } ?? SS.sessionEnd(c.arg(0), now: JS.number(c.arg(1)))) },
+      "sessionEndGaps": { c in JSON(SS.sessionEnd(c.arg(0), now: JS.number(c.arg(1)))) },
       "buildCompletedWorkout": { c in JSON(SS.buildCompletedWorkout(c.arg(0), end: JS.number(c.arg(1)), prs: c.arg(2)?.array ?? [])) },
       "estimate1RM": { c in JSON(SS.estimate1RM(c.arg(0), c.arg(1), c.arg(2)?.string ?? "epley", rir: c.arg(3))) },
       "bestSetOf": { c in
