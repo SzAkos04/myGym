@@ -1,0 +1,26 @@
+# myGym for iOS
+
+Native SwiftUI client of [myGym](../myGym). Plan and status: [docs/PLAN.md](docs/PLAN.md) (Hungarian).
+Working rules: [CLAUDE.md](CLAUDE.md).
+
+## Try it
+
+**Simulator** (Xcode 27): open `MyGym.xcodeproj`, pick a simulator, Run. On the empty Home choose
+*Try with demo data* (the web's demo profile) or *Import a backup* (the web app's Settings → Export backup
+(JSON), saved to Files). Demo mode without touching saved data: scheme → Run → Arguments → Environment
+`MYGYM_DEMO=1`.
+
+**iPhone** (connected or on the same Wi-Fi, unlocked; `scripts/renew.local.sh` holds its id):
+
+    scripts/renew-on-iphone.sh --force          # build, sign and install
+    scripts/install-renew-schedule.sh           # optional: re-sign twice a day before the 7 days run out
+
+There is no sync with the server yet (milestones M3, M4): what you log on the phone stays on the phone.
+
+## Tests
+
+    scripts/test.sh          # GymKit (parity with the web's JavaScript, ~46,000 cases), UI tests, Release build
+    FAST=1 scripts/test.sh   # GymKit only, seconds
+
+The parity goldens come from the web's own code: `node scripts/parity/<module>.mjs` (MYGYM_REPO defaults to
+`~/Projects/myGym`); the catalogue from `node scripts/gen-catalogue.mjs`.
