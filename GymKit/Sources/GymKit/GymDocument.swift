@@ -26,3 +26,18 @@ public struct GymDocument: Equatable, Sendable {
 }
 
 public enum DocumentError: Error { case notAnObject }
+
+/// A backup from the web (Settings → Export backup (JSON), lib/backup-media.js): the state document itself.
+public enum Backup {
+  public enum Failure: Error, Equatable { case notABackup }
+
+  /// The document a backup file holds; refused unless it has the web's `workouts` and `routines` lists.
+  /// A session that was running on the device that exported it is left behind: it belongs to that device.
+  public static func read(_ data: Data) throws -> GymDocument {
+    guard var doc = try? GymDocument(data: data), doc.raw["workouts"]?.array != nil, doc.raw["routines"]?.array != nil else {
+      throw Failure.notABackup
+    }
+    doc.raw["active"] = nil
+    return doc
+  }
+}

@@ -4,6 +4,8 @@ import SwiftUI
 struct HomeView: View {
   @Environment(GymStore.self) private var store
   @Binding var tab: AppTab
+  @State private var importing = false
+  @State private var importError: String?
 
   var body: some View {
     let today = Today.routineIds(store.S, Dates.todayISO())
@@ -15,6 +17,16 @@ struct HomeView: View {
           }
           .accessibilityIdentifier("resume")
         }
+      }
+      if store.routines.isEmpty {
+        Section {
+          Text("No routines yet. Bring your data over from the web app (Settings → Export backup (JSON)), or try the app with example data.")
+            .font(.subheadline)
+          Button { importing = true } label: { Label("Import a backup", systemImage: "square.and.arrow.down") }
+            .accessibilityIdentifier("import-backup")
+          Button { store.loadDemo() } label: { Label("Try with demo data", systemImage: "sparkles") }
+            .accessibilityIdentifier("load-demo")
+        } header: { Text("Get started") }
       }
       Section("Today") {
         if today.isEmpty {
@@ -45,6 +57,24 @@ struct HomeView: View {
     }
     .accessibilityIdentifier("screen.home")
     .navigationTitle("Home")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Menu {
+          Button { importing = true } label: { Label("Import a backup", systemImage: "square.and.arrow.down") }
+            .disabled(store.active != nil)
+        } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("More") }
+      }
+    }
+    .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+      guard case .success(let url) = result else { return }
+      let ok = url.startAccessingSecurityScopedResource()
+      defer { if ok { url.stopAccessingSecurityScopedResource() } }
+      do { try store.importBackup(Data(contentsOf: url)) }
+      catch { importError = "That file is not a myGym backup. Use Settings → Export backup (JSON) in the web app." }
+    }
+    .alert("Could not import", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
+      Button("OK") { importError = nil }
+    } message: { Text(importError ?? "") }
   }
 
   private func routine(_ id: JSON) -> JSON? { store.routines.first { $0["id"] == id } }

@@ -16,6 +16,12 @@ final class MyGymUITests: XCTestCase {
   private func tab(_ name: String) { app.tabBars.buttons[name].firstMatch.tap() }
   private func shows(_ e: XCUIElement, _ timeout: TimeInterval = 3) -> Bool { e.exists || e.waitForExistence(timeout: timeout) }
   private func el(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+  /// Today's session, or on a rest day of the demo week the first routine.
+  private var startButton: XCUIElement {
+    let today = el("start-today")
+    if shows(today, 2) { return today }
+    return app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'start-' AND identifier != 'start-today'")).firstMatch
+  }
 
   func testEveryTabOpens() {
     for name in Self.tabs {
@@ -27,7 +33,7 @@ final class MyGymUITests: XCTestCase {
   /// A whole session: today's routine started from Home, every set ticked (the rest timer skipped as it comes up),
   /// finished and saved; Home then sets the first exercise heavier, as the progression engine said it would.
   func testAWholeWorkoutFromStartToTheNextPrescription() {
-    let start = el("start-today")
+    let start = startButton
     XCTAssertTrue(shows(start))
     let nextLines = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'next-'"))
     let before = Dictionary(uniqueKeysWithValues: nextLines.allElementsBoundByIndex.map { ($0.identifier, $0.label) })
@@ -67,7 +73,7 @@ final class MyGymUITests: XCTestCase {
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     app.launchEnvironment = ["MYGYM_DATA_DIR": dir, "MYGYM_SEED": "demo"]
     app.launch()
-    el("start-today").tap()
+    startButton.tap()
     XCTAssertTrue(shows(el("screen.workout")))
     let done = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tick-' AND label == 'Done'"))
     el("tick-0-0").tap()
@@ -91,9 +97,23 @@ final class MyGymUITests: XCTestCase {
     XCTAssertFalse(el("resume").exists, "the finished session stays finished")
   }
 
+  /// A first launch has no routines: Home offers the demo profile, and with it the day's workout.
+  func testAnEmptyProfileOffersDemoData() {
+    app.terminate()
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mygym-ui-\(UUID().uuidString)").path
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    app.launchEnvironment = ["MYGYM_DATA_DIR": dir]
+    app.launch()
+    XCTAssertTrue(shows(el("import-backup")))
+    XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'start-'")).firstMatch.exists)
+    el("load-demo").tap()
+    XCTAssertTrue(shows(startButton))
+    XCTAssertFalse(el("load-demo").exists)
+  }
+
   /// Adding and removing sets, a warm-up, and typing a weight: the screen follows every edit.
   func testEditingTheSetsOfAnExercise() {
-    el("start-today").tap()
+    startButton.tap()
     XCTAssertTrue(shows(el("screen.workout")))
     let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tick-0-'"))
     let n = rows.count
@@ -117,7 +137,7 @@ final class MyGymUITests: XCTestCase {
   /// Text must stand out from its background in light and dark mode alike, on every tab and inside a workout.
   func testContrastInLightAndDarkMode() throws {
     addTeardownBlock { XCUIDevice.shared.appearance = .light }  // the simulator keeps it
-    el("start-today").tap()
+    startButton.tap()
     XCTAssertTrue(shows(el("screen.workout")))
     var found: [String] = []
     for mode in [XCUIDevice.Appearance.light, .dark] {

@@ -126,6 +126,22 @@ final class GymStore {
     summary = f
   }
 
+  // MARK: the whole profile
+
+  /// Replaces the profile with a backup's (the web's JSON export). Throws when the file is not one.
+  func importBackup(_ data: Data) throws {
+    let next = try Backup.read(data)
+    Catalog.shared.registerCustom(next.raw["customEx"])
+    rest = nil
+    commit(next.raw)
+  }
+
+  /// The web's demo profile, to try the app with.
+  func loadDemo() {
+    guard let url = Bundle.main.url(forResource: "demo-state", withExtension: "json"), let data = try? Data(contentsOf: url) else { return }
+    try? importBackup(data)
+  }
+
   // MARK: reading
 
   /// What each exercise of a routine is set to next time: "60 kg · 3 × 8".
