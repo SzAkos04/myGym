@@ -1,0 +1,26 @@
+{
+  "_ts": 1763652000123,
+  "_wid": "w-9f3a",
+  "unit": "lb",
+  "restSec": 120,
+  "sound": true,
+  "keepAwake": false,
+  "targetW": null,
+  "theme": "dark",
+  "ratio": 0.1,
+  "negative": -2.5,
+  "tiny": 1e-7,
+  "bigInt": 9007199254740991,
+  "zero": 0,
+  "text": "Ünnepi \"edzés\" \\ tab\t sor\n emoji 🏋️ \u0000 vége",
+  "emptyArray": [],
+  "emptyObject": {},
+  "nested": { "a": [1, true, null, "x", { "b": [[]] }], "flags": [false, 0, 1, true] },
+  "workouts": [
+    { "id": "w1", "d": "2026-11-20", "start": 1763650800000, "end": 1763652000000, "entries": [], "futureField": { "v": 2 } }
+  ],
+  "routines": [],
+  "exWeights": { "0025": 60 },
+  "bodyweight": [{ "d": "2026-11-20", "w": 80.4 }],
+  "somethingNewFromUpstream": { "kept": "as it was" }
+}

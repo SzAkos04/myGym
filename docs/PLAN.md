@@ -6,6 +6,8 @@
 
 - **2026-11-24, a tulajdonos döntése: teljes port.** A natív app idővel mindent tud, amit a fork webes buildje (a kikapcsolt részek – coach, check-in, android, guest, analysis – kivételével). A lenti v1 (M0–M7) marad az első lépés; utána jön M8: rutinszerkesztő, M9: Measurements és Progress photos, M10: a Settings többi része (import/export, mentés). A „v2” jelölés a táblázatban ezt a sorrendet jelenti, nem azt, hogy kimarad.
 - **M0 kész (2026-11-24):** `MyGym.xcodeproj`, `GymKit` csomag, `scripts/test.sh` (GymKit, UI-tesztek a „iPhone 11 Pro Max test” szimulátoron, Release build), demó mód, minden fület megnyitó UI-teszt, kontrasztaudit világosban és sötétben, `renew-on-iphone.sh` és `install-renew-schedule.sh`. A telefonra még nincs telepítve.
+- **M1 kész (2026-11-24):** `JSON` (nyers érték; a `true` és az `1` külön marad; az egész számok, így az ezredmásodperces időbélyegek is, pontosan íródnak vissza), `GymDocument` (nyers objektum, típusos olvasók a web DEF alapértékeivel), `DocumentFile` (atomikus írás; az olvashatatlan fájlt félreteszi, nem írja felül). Tesztek: a web demó-profilja, a szerződés és egy szélsőeset-fájl körbeírva JSON-ként egyenlő; egy kb. 560 KB-os profil olvasása és írása 25–25 ms (Debug, Mac). A fixture-öket a `scripts/gen-goldens.mjs` írja a myGym kódjából. Az App Group csak az M6-nál (Live Activity) kell, addig az app saját mappája elég.
+- **A myGym oldalon kész (dev, fc7606e8, nincs telepítve):** a „Pair the mobile app” sor már nem az `android` kapcsoló mögött van; `frontend/src/fork/native-contract.json` és a hozzá tartozó teszt (lent, 1. és 2. pont).
 
 ### Mit érdemes a myGym-ben (a szerver/web oldalon) változtatni a natív app kedvéért
 

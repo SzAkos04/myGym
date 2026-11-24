@@ -9,6 +9,6 @@ let package = Package(
   products: [.library(name: "GymKit", targets: ["GymKit"])],
   targets: [
     .target(name: "GymKit"),
-    .testTarget(name: "GymKitTests", dependencies: ["GymKit"])
+    .testTarget(name: "GymKitTests", dependencies: ["GymKit"], resources: [.copy("Fixtures")])
   ]
 )
