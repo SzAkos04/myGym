@@ -1,0 +1,9 @@
+// Build settings shared by all targets.
+// Your own signing goes in Config/Local.xcconfig, which is not in git:
+//   APP_ID = hu.yourname.mygym
+//   DEVELOPMENT_TEAM = ABCDE12345
+// APP_ID is the app's bundle id; the UI tests get APP_ID.uitests.
+
+APP_ID = hu.szakos.mygym
+
+#include? "Local.xcconfig"

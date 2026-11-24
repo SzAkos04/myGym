@@ -2,6 +2,21 @@
 
 2026-11-24. Csak olvasva néztem meg a `~/Projects/myGym` (`dev`, 810a1cbd) és a `~/Projects/mySleep` (47705f9) repót, egyikben sem módosítottam semmit. A sorszámok a repóból valók (`wc -l`, tesztfájlok nélkül).
 
+## Állapot és döntések
+
+- **2026-11-24, a tulajdonos döntése: teljes port.** A natív app idővel mindent tud, amit a fork webes buildje (a kikapcsolt részek – coach, check-in, android, guest, analysis – kivételével). A lenti v1 (M0–M7) marad az első lépés; utána jön M8: rutinszerkesztő, M9: Measurements és Progress photos, M10: a Settings többi része (import/export, mentés). A „v2” jelölés a táblázatban ezt a sorrendet jelenti, nem azt, hogy kimarad.
+- **M0 kész (2026-11-24):** `MyGym.xcodeproj`, `GymKit` csomag, `scripts/test.sh` (GymKit, UI-tesztek a „iPhone 11 Pro Max test” szimulátoron, Release build), demó mód, minden fület megnyitó UI-teszt, kontrasztaudit világosban és sötétben, `renew-on-iphone.sh` és `install-renew-schedule.sh`. A telefonra még nincs telepítve.
+
+### Mit érdemes a myGym-ben (a szerver/web oldalon) változtatni a natív app kedvéért
+
+A szerver ma is mindent tud, ami kell (Bearer token, ami a CSRF/ORIGIN ellenőrzést is kikerüli; `/api/me` tokenmegújítás; `baseRev`/`baseWid`; gzip). Ami segít, mind forkhoz tartozó fájlban, upstream fájl nélkül:
+
+1. **Párosító gomb a webes Settingsben.** Most az `android` kapcsoló (`FORK_OFF`) elrejti. Egy külön `pair` kapcsoló csak a „Pair the mobile app” kártyát hozná vissza. Telepítést igényel; alternatíva a `pair.sh` (5. kérdés 1.), ami telepítés nélkül megy.
+2. **Szerződésteszt a myGym-ben** (`frontend/src/fork/native-contract.test.js`): a natív app által írt mezők (workouts, exWeights, bodyweight, routines…) mintái, amelyeket a web saját olvasói (`history.js`, `progression.js`) hiba nélkül olvasnak. Egy `sync-upstream.sh` utáni upstream-változás, ami ezeket átalakítja, így a webes CI-ban bukik el, nem a telefonon.
+3. **A gyakorlatkatalógus egy fájlban.** A generáló szkript (ebben a repóban) a myGym `exercises-data.js`-ét olvassa; ha a myGym kiadna egy `exercises.json`-t a buildből, a natív app frissíthetné a szerverről is. Nem sürgős.
+
+Nem kell: delta- vagy műveletvégpont a szerveren (a 409 utáni újrajátszás az appban egyszerűbb), Web Push (helyi értesítés és Live Activity helyettesíti).
+
 ## 0. A lényeg egy bekezdésben
 
 A szerverhez nem kell nyúlni, minden megvan, ami egy natív klienshez kell:

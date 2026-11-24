@@ -1,0 +1,9 @@
+xcuserdata/
+*.xcuserstate
+build/
+DerivedData/
+.build/
+.swiftpm/
+.DS_Store
+Config/Local.xcconfig
+scripts/renew.local.sh
