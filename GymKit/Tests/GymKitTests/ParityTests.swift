@@ -64,7 +64,7 @@ extension JSON {
 /// `undefined` where the JS returns nothing (an Optional the port returns as nil and the web as undefined).
 func undef(_ v: JSON?) -> JSON? { v }
 
-@Suite struct ParityTests {
+@Suite(.serialized) struct ParityTests {   // serialized: the catalogue and History.analysis are shared
   @Test func workoutModel() throws {
     typealias M = WorkoutModel
     try Parity.check("workout-model", [
@@ -239,6 +239,80 @@ func undef(_ v: JSON?) -> JSON? { v }
       "entriesForExercise": { JSON(H.entriesForExercise($0.arg(0), $0.arg(1))) },
       "completedRepsOf": { JSON(H.completedRepsOf($0.arg(0))) },
       "bestWeightForEntry": { JSON(H.bestWeightForEntry($0.arg(0))) },
+    ])
+  }
+
+  @Test func progression() throws {
+    typealias P = Progression
+    func optObj(_ o: Obj?) -> JSON { o.map(JSON.object) ?? .null }
+    func rows(_ v: JSON?) -> [JSON] { v?.array ?? [] }
+    try Parity.check("progression", [
+      "nextPrescription": { JSON(P.nextPrescription($0.arg(0), $0.arg(1), $0.arg(2))) },
+      "buildAndApply": { c in
+        let S = c.arg(0), cfg = c.arg(1), routine = c.arg(2)
+        var o: Obj = ["planReps": .bool(true)]
+        o["rid"] = routine["id"]; o["step"] = c.arg(3)
+        let built = History.buildSets(S, cfg, o)
+        return JSON(P.applyPrescription(built, P.nextPrescription(S, cfg, routine), step: c.arg(3), floor: c.arg(4)))
+      },
+      "readSession": { JSON(P.readSession($0.arg(0), $0.arg(1))) },
+      "sessionsFor": { JSON(P.sessionsFor($0.arg(0), $0.arg(1), $0.arg(2), $0.arg(3)).map(JSON.object)) },
+      "stallCount": { c in JSON(P.stallCount(P.sessionsFor(c.arg(0), c.arg(1)["id"], c.arg(1)), c.str(2))) },
+      "selectDeloadCandidate": { c in
+        let a = c.arg(0)
+        return optObj(P.selectDeloadCandidate(currentWeight: a["currentWeight"], targetWeight: a["targetWeight"], targetReps: a["targetReps"],
+          step: JS.number(a["step"]), factor: a["factor"], reps: a["reps"], repsMin: a["repsMin"], perSide: a["perSide"] == .bool(true),
+          owned: a["owned"]?.array?.map(JS.number)))
+      },
+      "plannedOf": { JSON(P.plannedOf($0.arg(0))) },
+      "planChanged": { JSON(P.planChanged($0.arg(0), $0.arg(1))) },
+      "policyFor": { JSON(P.policyFor($0.arg(0), $0.arg(1), $0.arg(2)?.string)) },
+      "weightIncrement": { JSON(P.weightIncrement($0.arg(0), $0.arg(1))) },
+      "epley1RM": { JSON(P.epley1RM($0.arg(0), $0.arg(1))) },
+      "deloadTarget1RM": { JSON(P.deloadTarget1RM($0.arg(0), $0.arg(1), $0.arg(2), perSide: $0.arg(3) == .bool(true))) },
+      "snapWeight": { JSON(P.snapWeight(JS.number($0.arg(0)), JS.number($0.arg(1)))) },
+      "addStep": { JSON(P.addStep($0.arg(0), JS.number($0.arg(1)), JS.number($0.arg(2)))) },
+      "stepWeight": { JSON(P.stepWeight($0.arg(0), JS.number($0.arg(1)), JS.number($0.arg(2)))) },
+      "deloadTo": { c in JSON(c.arg(2).map { P.deloadTo(JS.number(c.arg(0)), JS.number(c.arg(1)), JS.number($0)) } ?? P.deloadTo(JS.number(c.arg(0)), JS.number(c.arg(1)))) },
+      "tripleSetsOf": { c in let t = P.tripleSetsOf(c.arg(0)); return .object(["setsMin": .num(t.setsMin), "setsMax": .num(t.setsMax)]) },
+      "simulate30": { c in
+        // Replays the lifter of scripts/parity/progression.mjs simulate(): returns the steps as the Swift sees them,
+        // and the harness compares that with nothing — the comparison is inside, step by step, so a drift is named.
+        let sim = c.arg(0)
+        var S = JS.objectOf(sim["S0"])
+        let cfg = sim["cfg"], routine: JSON? = sim["routine"] == .null ? nil : sim["routine"]
+        var workouts: [JSON] = []
+        for (i, step) in JS.arrayOf(sim["steps"]).enumerated() {
+          S["workouts"] = .array(workouts)
+          let p = P.nextPrescription(.object(S), cfg, routine)
+          if JSON.object(p) != step["p"] { Issue.record("simulate30 session \(i): prescription differs\n js:    \(String(decoding: (step["p"] ?? .null).data(), as: UTF8.self))\n swift: \(String(decoding: JSON.object(p).data(), as: UTF8.self))"); return .null }
+          var o: Obj = ["planReps": .bool(true)]; o["rid"] = routine["id"]
+          let built = P.applyPrescription(History.buildSets(.object(S), cfg, o), p)
+          if JSON.array(built) != step["rows"] { Issue.record("simulate30 session \(i): rows differ\n js:    \(String(decoding: (step["rows"] ?? .null).data(), as: UTF8.self))\n swift: \(String(decoding: JSON.array(built).data(), as: UTF8.self))"); return .null }
+          let cap = JS.number(step["capacity"])
+          let logged: [JSON] = built.map { row in
+            var o = JS.objectOf(row); o["done"] = .bool(true)
+            let reps = { (v: JSON?) -> JSON in .num(cap != 0 ? JS.number(v) * cap : JS.max(0, JS.number(v) - 1)) }
+            if JS.truthy(row["sides"]) {
+              var L = JS.objectOf(row["sides"]["L"]); L["done"] = .bool(true); L["r"] = reps(L["r"])
+              var R = JS.objectOf(row["sides"]["R"]); R["done"] = .bool(true); R["r"] = reps(R["r"])
+              o["sides"] = .object(["L": .object(L), "R": .object(R)])
+            } else if !JS.isNullish(row["sec"]) {
+              o["sec"] = .num(cap != 0 ? JS.number(row["sec"]) : JS.max(0, JS.number(row["sec"]) - 5))
+            } else {
+              let r0 = JS.truthy(row["r"]) ? JS.number(row["r"]) : 0
+              o["r"] = .num(cap != 0 ? r0 * cap : JS.max(0, r0 - 1))
+            }
+            return .object(o)
+          }
+          var entry: Obj = ["id": cfg["id"] ?? .null, "sets": .array(logged), "target": .object(JS.objectOf(cfg)), "planned": .object(P.plannedOf(cfg))]
+          if let routine { entry["rid"] = routine["id"] }
+          let day = String(format: "2026-03-%02d", 1 + i)
+          workouts.append(.object(["id": .string("s\(i)"), "d": .string(day), "start": .num(1770000000000 + Double(i) * 86400000),
+            "routineIds": .array(routine.map { [$0["id"] ?? .null] } ?? []), "entries": .array([.object(entry)])]))
+        }
+        return nil
+      },
     ])
   }
 }
