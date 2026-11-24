@@ -315,4 +315,77 @@ func undef(_ v: JSON?) -> JSON? { v }
       },
     ])
   }
+
+  @Test func session() throws {
+    typealias SS = Session
+    func optObj(_ o: Obj?) -> JSON { o.map(JSON.object) ?? .null }
+    func units(_ entries: [JSON]) -> [[Int]] {
+      var u: [[Int]] = []
+      for (i, e) in entries.enumerated() {
+        if i > 0, JS.truthy(e["sg"]), entries[i - 1]["sg"] == e["sg"] { u[u.count - 1].append(i) } else { u.append([i]) }
+      }
+      return u
+    }
+    func entries(_ a: JSON?) -> [JSON] { JS.arrayOf(a["entries"]) }
+    func pairs(_ v: JSON?) -> [Plates.Pair]? { v?.array?.map { Plates.Pair(w: JS.number($0["w"]), n: JS.number($0["n"])) } }
+    func unitAt(_ a: JSON?, _ k: Int) -> [Int] { let u = units(entries(a)); return u.isEmpty ? [] : u[k % u.count] }
+    try Parity.check("session", [
+      "buildPlannedEntry": { c in JSON(SS.buildPlannedEntry(c.arg(0), c.arg(1), c.arg(2), noProg: c.arg(3)["noProg"] == .bool(true))) },
+      "buildCombinedEntries": { c in
+        let r = SS.buildCombinedEntries(c.arg(0), c.arg(1))
+        return .object(["entries": .array(r.entries), "routineIds": .array(r.routineIds), "routines": .array(r.routines)])
+      },
+      "plannedConfigOf": { JSON(SS.plannedConfigOf($0.arg(0))) },
+      "deriveSessionName": { c in JSON(SS.deriveSessionName((c.arg(0)?.array ?? []).compactMap(\.string))) },
+      "nextUnfinishedUnit": { c in SS.nextUnfinishedUnit(entries(c.arg(0)), units(entries(c.arg(0))), c.int(1)).map { JSON($0.map(Double.init)) } ?? .null },
+      "insertionIndexAfterCurrentUnit": { c in JSON(Double(SS.insertionIndexAfterCurrentUnit(units(entries(c.arg(0))), c.int(1), entries(c.arg(0)).count))) },
+      "restSecFor": { c in
+        let sr = c.arg(3).map { (idx: Int(JS.number($0["idx"])), sec: JS.number($0["sec"])) }
+        let u = unitAt(c.arg(0), c.int(1))
+        return JSON(SS.restSecFor(entries(c.arg(0)), u, JS.number(c.arg(2)), setRest: sr))
+      },
+      "warmupRestSecFor": { c in
+        let es = entries(c.arg(0))
+        return JSON(SS.warmupRestSecFor(es.isEmpty ? nil : es[c.int(1) % es.count], c.int(2), JS.number(c.arg(3))))
+      },
+      "supersetFlowStep": { c in
+        guard let st = SS.supersetFlowStep(entries(c.arg(0)), unitAt(c.arg(0), c.int(1)), c.int(2)) else { return .null }
+        return .object(["unitDone": .bool(st.unitDone), "roundDone": .bool(st.roundDone), "nextIdx": st.nextIdx.map { .num(Double($0)) } ?? .null])
+      },
+      "inventoryFor": { c in .array(Plates.inventoryFor(c.arg(0)).map { .object(["w": .num($0.w), "n": .num($0.n)]) }) },
+      "plateStack": { c in let s = Plates.plateStack(c.arg(0), pairs(c.arg(1))); return .object(["plates": JSON(s.plates), "missing": .num(s.missing)]) },
+      "plateDelta": { c in let d = Plates.plateDelta((c.arg(0)?.array ?? []).map(JS.number), (c.arg(1)?.array ?? []).map(JS.number)); return .object(["strip": JSON(d.strip), "add": JSON(d.add)]) },
+      "loadKindFor": { JSON(Plates.loadKindFor($0.arg(0), $0.arg(1))) },
+      "baseWeightFor": { JSON(Plates.baseWeightFor($0.arg(0), $0.arg(1))) },
+      "rowLoad": { c in
+        guard let l = Plates.rowLoad(c.str(0), c.arg(1), c.arg(2), pairs(c.arg(3))) else { return .null }
+        var o: Obj = ["kind": .string(l.kind), "barOnly": .bool(l.barOnly), "perSide": .num(l.perSide), "plates": JSON(l.plates), "missing": .num(l.missing)]
+        o["stack"] = l.stack.map(JSON.num)
+        return .object(o)
+      },
+      "dropGridAt": { c in
+        switch Plates.dropGrid(c.arg(0), c.arg(1)) {
+        case .fn(let f): return JSON((c.arg(2)?.array ?? []).map { f(JS.number($0)) })
+        case .step(let s): return .object(["step": .num(s)])
+        }
+      },
+      "sessionEnd": { c in JSON(c.arg(2).map { SS.sessionEnd(c.arg(0), now: JS.number(c.arg(1)), gap: JS.number($0)) } ?? SS.sessionEnd(c.arg(0), now: JS.number(c.arg(1)))) },
+      "buildCompletedWorkout": { c in JSON(SS.buildCompletedWorkout(c.arg(0), end: JS.number(c.arg(1)), prs: c.arg(2)?.array ?? [])) },
+      "estimate1RM": { c in JSON(SS.estimate1RM(c.arg(0), c.arg(1), c.arg(2)?.string ?? "epley", rir: c.arg(3))) },
+      "bestSetOf": { c in
+        let es = entries(c.arg(0))
+        return optObj(SS.bestSetOf(es.isEmpty ? nil : es[c.int(1) % es.count], c.arg(2)?.string ?? "epley"))
+      },
+      "best1RM": { c in
+        let ex = JS.arrayOf(JS.arrayOf(c.arg(0)["routines"]).first?["ex"])
+        return optObj(SS.best1RM(c.arg(0), ex.isEmpty ? nil : ex[c.int(1) % ex.count]["id"]))
+      },
+      "is1RMRecord": { c in
+        let es = entries(c.arg(1))
+        guard !es.isEmpty else { return .null }
+        let e = es[c.int(2) % es.count]
+        return optObj(SS.is1RMRecord(c.arg(0), e["id"], e))
+      },
+    ])
+  }
 }
