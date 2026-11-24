@@ -2,6 +2,7 @@
 //   demo-state.json       the demo build's profile (lib/demoSeed.js buildDemoState): every kind of data
 //                         the web writes, routines, a long history, weigh-ins, measurements
 //   native-contract.json  frontend/src/fork/native-contract.json, what this app writes (see its _about)
+// demo-state.json differs on every run (the seed uses today and random ids): commit it only when the web's shape changed.
 // Run: node scripts/gen-goldens.mjs  (MYGYM_REPO defaults to ~/Projects/myGym). Node is needed only here.
 import { writeFileSync, copyFileSync } from 'node:fs'
 import { homedir } from 'node:os'
