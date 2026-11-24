@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct MyGymApp: App {
-  @State private var store = GymStore(demo: Launch(environment: ProcessInfo.processInfo.environment).demo)
+  @State private var store = GymStore(launch: Launch(environment: ProcessInfo.processInfo.environment))
   @Environment(\.scenePhase) private var phase
 
   var body: some Scene {

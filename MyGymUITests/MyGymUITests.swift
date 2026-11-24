@@ -59,6 +59,38 @@ final class MyGymUITests: XCTestCase {
     XCTAssertFalse(changed.isEmpty, "a clean session moves the next prescription: \(before) → \(after)")
   }
 
+  /// The phone kills the app mid-workout (or the battery dies): every set ticked is still ticked when it opens
+  /// again, on the Workout tab, and the session can be finished. Real saving, in a folder of this test's own.
+  func testATickedSetSurvivesTheAppBeingKilled() {
+    app.terminate()
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mygym-ui-\(UUID().uuidString)").path
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    app.launchEnvironment = ["MYGYM_DATA_DIR": dir, "MYGYM_SEED": "demo"]
+    app.launch()
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("screen.workout")))
+    let done = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tick-' AND label == 'Done'"))
+    el("tick-0-0").tap()
+    el("tick-0-1").tap()
+    XCTAssertEqual(done.count, 2)
+
+    app.terminate()            // no flush, no background: what was saved by each tick is all there is
+    app.launch()
+    XCTAssertTrue(shows(el("screen.workout")), "a running session opens on the Workout tab")
+    XCTAssertTrue(shows(el("tick-0-0")))
+    XCTAssertEqual(done.count, 2, "both ticks survived")
+    XCTAssertEqual(el("tick-0-0").label, "Done")
+
+    el("finish").tap()
+    app.buttons["Finish and save"].firstMatch.tap()
+    XCTAssertTrue(shows(el("summary-done"), 5))
+    el("summary-done").tap()
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(shows(el("screen.home")))
+    XCTAssertFalse(el("resume").exists, "the finished session stays finished")
+  }
+
   /// Adding and removing sets, a warm-up, and typing a weight: the screen follows every edit.
   func testEditingTheSetsOfAnExercise() {
     el("start-today").tap()

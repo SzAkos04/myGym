@@ -2,7 +2,14 @@
 /// server and no saved state touched.
 public struct Launch: Sendable {
   public let demo: Bool
-  public init(environment: [String: String]) { demo = environment["MYGYM_DEMO"] == "1" }
+  /// UI tests only: where the document is kept (a fresh folder per test), and whether to start it from the demo profile.
+  public let dataDir: String?
+  public let seedDemo: Bool
+  public init(environment: [String: String]) {
+    demo = environment["MYGYM_DEMO"] == "1"
+    dataDir = environment["MYGYM_DATA_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+    seedDemo = environment["MYGYM_SEED"] == "demo"
+  }
 }
 
 /// The tab bar, in the web app's order (frontend/src/components/TabBar.jsx). Settings lives under

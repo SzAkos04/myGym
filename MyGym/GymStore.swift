@@ -18,17 +18,23 @@ final class GymStore {
   /// What the last finish found, for the summary sheet.
   var summary: Live.Finished?
 
-  init(demo: Bool) {
-    self.demo = demo
+  init(launch: Launch) {
+    demo = launch.demo
+    let demoDoc = { Bundle.main.url(forResource: "demo-state", withExtension: "json").flatMap { try? GymDocument(data: Data(contentsOf: $0)) } ?? GymDocument() }
     if demo {
-      let url = Bundle.main.url(forResource: "demo-state", withExtension: "json")
-      doc = url.flatMap { try? GymDocument(data: Data(contentsOf: $0)) } ?? GymDocument()
+      doc = demoDoc()
       file = nil
     } else {
-      let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      let dir = launch.dataDir.map { URL(fileURLWithPath: $0) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       let f = DocumentFile(url: dir.appendingPathComponent("state.json"))
       file = f
-      doc = (try? f.load()) ?? GymDocument()
+      let loaded = (try? f.load()) ?? GymDocument()
+      if launch.seedDemo && loaded.raw.isEmpty {
+        doc = demoDoc()
+        try? f.save(doc)
+      } else {
+        doc = loaded
+      }
     }
     Catalog.shared.registerCustom(doc.raw["customEx"])
   }
