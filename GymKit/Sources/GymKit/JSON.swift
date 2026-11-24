@@ -2,7 +2,7 @@ import Foundation
 
 /// A JSON value as it is, so a document can go through this app without anything it does not know about being
 /// dropped or changed. Unlike JSONSerialization's NSNumber, `true` and `1` stay different things.
-public enum JSON: Equatable, Sendable {
+public enum JSON: Hashable, Sendable {
   case null
   case bool(Bool)
   case number(Double)

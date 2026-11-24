@@ -21,7 +21,8 @@ public struct GymDocument: Equatable, Sendable {
   public var workouts: [JSON] { raw["workouts"]?.array ?? [] }
   public var routines: [JSON] { raw["routines"]?.array ?? [] }
   public var bodyweight: [JSON] { raw["bodyweight"]?.array ?? [] }
-  public var exWeights: [String: Double] { (raw["exWeights"]?.object ?? [:]).compactMapValues(\.number) }
+  /// The confirmed working weight per exercise: `{ w, d }` (the web's S.exWeights).
+  public var exWeights: [String: Double] { (raw["exWeights"]?.object ?? [:]).compactMapValues { $0["w"]?.number } }
 }
 
 public enum DocumentError: Error { case notAnObject }

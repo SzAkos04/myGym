@@ -166,4 +166,79 @@ func undef(_ v: JSON?) -> JSON? { v }
       "ownedAround": { JSON(D.ownedAround(dbl($0.arg(0)), list($0.arg(1)), dbl($0.arg(2)), $0.arg(3) == .bool(true))) },
     ])
   }
+
+  @Test func history() throws {
+    let setup = try Parity.load("history")["$setup"]?.first?.arg(0)
+    Catalog.shared.registerCustom(setup?["custom"])
+    History.analysis = true
+    defer { Catalog.shared.registerCustom(nil); History.analysis = false }
+    typealias H = History
+    func rows(_ v: JSON?) -> [JSON] { v?.array ?? [] }
+    func optObj(_ o: Obj?) -> JSON { o.map(JSON.object) ?? .null }
+    func optRows(_ a: [JSON]?) -> JSON? { a.map(JSON.array) }
+    func num(_ v: JSON?) -> Double? { v.flatMap { JS.isNullish($0) ? nil : JS.number($0) } }
+    try Parity.check("history", [
+      "workoutAt": { JSON(H.workoutAt($0.arg(0))) },
+      "modeOf": { JSON(H.modeOf($0.arg(0))) },
+      "isBw": { JSON(H.isBw($0.arg(0))) },
+      "isPerSide": { JSON(H.isPerSide($0.arg(0))) },
+      "sideReps": { JSON(H.sideReps($0.arg(0))) },
+      "setsFromRows": { JSON(H.setsFromRows($0.arg(0), $0.arg(1))) },
+      "fmtSec": { JSON(H.fmtSec($0.arg(0))) },
+      "stepEffort": { JSON(H.stepEffort($0.str(0), num($0.arg(1)), JS.number($0.arg(2)))) },
+      "capEffort": { c in let v = H.capEffort(c.str(0), num(c.arg(1))); return v.map(JSON.num) ?? (c.arg(1) == nil ? nil : .null) },
+      "effortOf": { JSON(H.effortOf($0.arg(0))) },
+      "defaultConfig": { JSON(H.defaultConfig($0.arg(0), $0.arg(1), $0.arg(2))) },
+      "cleanupSg": { JSON(H.cleanupSg(rows($0.arg(0)))) },
+      "pairAdjacent": { optRows(H.pairAdjacent(rows($0.arg(0)), $0.int(1), $0.int(2), $0.arg(3))) },
+      "unpairSuperset": { optRows(H.unpairSuperset(rows($0.arg(0)), $0.int(1))) },
+      "supersetUnits": { JSON(H.supersetUnits(rows($0.arg(0))).map { JSON($0.map(Double.init)) }) },
+      "sessionSections": { JSON(H.sessionSections($0.arg(0)).map(JSON.object)) },
+      "moveSupersetUnit": { optRows(H.moveSupersetUnit(rows($0.arg(0)), $0.int(1), $0.int(2))) ?? .null },
+      "moveRoutineEntry": { optRows(H.moveRoutineEntry(rows($0.arg(0)), $0.int(1), $0.int(2))) ?? .null },
+      "entryExcluded": { JSON(H.entryExcluded($0.arg(0), $0.arg(1))) },
+      "entryRoutineId": { H.entryRoutineId($0.arg(0), $0.arg(1)) },
+      "lastEntryFor": { optObj(H.lastEntryFor($0.arg(0), $0.arg(1), $0.arg(2))) },
+      "lastEntryForRoutine": { optObj(H.lastEntryFor($0.arg(0), $0.arg(1), $0.arg(2))) },
+      "buildSetsForRoutine": { JSON(H.buildSets($0.arg(0), $0.arg(1), $0.obj(2))) },
+      "rerampRamped": { JSON(H.rerampWarmups(rows($0.arg(0)), step: $0.arg(1), floor: $0.arg(2))) },
+      "insertWarmupRamped": { JSON(H.insertWarmupRow(rows($0.arg(0)), $0.str(1), $0.arg(2), step: $0.arg(3), floor: $0.arg(4))) },
+      "pinnedNoteFor": { optObj(H.pinnedNoteFor($0.arg(0), $0.arg(1))) },
+      "exNoteFor": { JSON(H.exNoteFor($0.arg(0), $0.arg(1))) },
+      "freestyleConfig": { JSON(H.freestyleConfig($0.arg(0), $0.arg(1))) },
+      "bestWeightFor": { JSON(H.bestWeightFor($0.arg(0), $0.arg(1), $0.arg(2)?.string)) },
+      "buildSets": { JSON(H.buildSets($0.arg(0), $0.arg(1), $0.obj(2))) },
+      "barFloor": { JSON(H.barFloor($0.arg(0), $0.arg(1))) },
+      "applyIntensifierPlan": { JSON(H.applyIntensifierPlan(rows($0.arg(0)), $0.arg(1), grid: $0.arg(2))) },
+      "applyFailurePlan": { JSON(H.applyFailurePlan(rows($0.arg(0)), $0.arg(1))) },
+      "workoutVolume": { JSON(H.workoutVolume($0.arg(0))) },
+      "workoutDay": { JSON(H.workoutDay($0.arg(0))) },
+      "workoutDuration": { JSON(H.workoutDuration($0.arg(0))) },
+      "setUnits": { JSON(H.setUnits($0.arg(0))) },
+      "doneUnits": { JSON(H.doneUnits($0.arg(0))) },
+      "setUnitsTotal": { JSON(H.setUnitsTotal($0.arg(0))) },
+      "setsDone": { JSON(H.setsDone($0.arg(0))) },
+      "workSetsDone": { JSON(H.workSetsDone($0.arg(0))) },
+      "lastBW": { H.lastBW($0.arg(0)) ?? .null },
+      "cascadeWeight": { JSON(H.cascadeWeight(rows($0.arg(0)), $0.int(1), $0.arg(2), side: $0.arg(3)?.string, backoffStep: $0.arg(4))) },
+      "rerampWarmups": { JSON(H.rerampWarmups(rows($0.arg(0)), step: $0.arg(1), floor: $0.arg(2))) },
+      "insertWarmupRow": { JSON(H.insertWarmupRow(rows($0.arg(0)), $0.str(1), $0.arg(2), step: $0.arg(3), floor: $0.arg(4))) },
+      "canBeWarmup": { JSON(H.canBeWarmup($0.arg(0))) },
+      "makeWarmupAt": { JSON(H.makeWarmupAt(rows($0.arg(0)), $0.int(1))) },
+      "makeWorkAt": { JSON(H.makeWorkAt(rows($0.arg(0)), $0.int(1))) },
+      "setSpanAt": { c in let (a, b) = H.setSpanAt(rows(c.arg(0)), c.int(1)); return JSON([Double(a), Double(b)]) },
+      "copySpanAt": { c in let s = H.copySpanAt(rows(c.arg(0)), c.int(1)); return .object(["start": .num(Double(s.start)), "end": .num(Double(s.end))]) },
+      "copyRowAt": { JSON(H.copyRowAt(rows($0.arg(0)), $0.int(1))) },
+      "insertRowAt": { c in
+        let i = c.arg(1).flatMap { v -> Int? in let n = JS.number(v); return n == n.rounded() && n.isFinite ? Int(n) : nil }
+        return JSON(H.insertRowAt(rows(c.arg(0)), i, c.arg(2) ?? .null)) },
+      "removeRowAt": { JSON(H.removeRowAt(rows($0.arg(0)), $0.int(1))) },
+      "removeLastSet": { JSON(H.removeLastSet(rows($0.arg(0)))) },
+      "metricRowsForEntry": { JSON(H.metricRowsForEntry($0.arg(0), $0.arg(1))) },
+      "metricModeForEntry": { JSON(H.metricModeForEntry($0.arg(0), fallback: $0.arg(1))) },
+      "entriesForExercise": { JSON(H.entriesForExercise($0.arg(0), $0.arg(1))) },
+      "completedRepsOf": { JSON(H.completedRepsOf($0.arg(0))) },
+      "bestWeightForEntry": { JSON(H.bestWeightForEntry($0.arg(0))) },
+    ])
+  }
 }
