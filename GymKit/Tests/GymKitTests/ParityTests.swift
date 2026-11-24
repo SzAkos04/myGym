@@ -389,4 +389,33 @@ func undef(_ v: JSON?) -> JSON? { v }
       },
     ])
   }
+
+  @Test func live() throws {
+    func A(_ c: ParityCase) -> Obj { JS.objectOf(c.arg(0)["active"]) }
+    func tickedAll(_ S: JSON?, now: Double) -> Obj {
+      var a = JS.objectOf(S["active"])
+      for (idx, e) in JS.arrayOf(a["entries"]).enumerated() {
+        for (i, s) in JS.arrayOf(e["sets"]).enumerated() where !JS.truthy(s["done"]) {
+          a = Live.toggle(a, idx, i, now: now - 60000 * Double(i + 1)).active
+        }
+      }
+      var o = JS.objectOf(S); o["active"] = .object(a); return o
+    }
+    func finished(_ f: Live.Finished?) -> JSON {
+      guard let f else { return .null }
+      return .object(["state": .object(f.state), "workout": .object(f.workout), "prs": .array(f.prs), "e1prs": .array(f.e1prs.map(JSON.object))])
+    }
+    try Parity.check("live", [
+      "setField": { c in JSON(Live.setField(A(c), c.int(1), c.int(2), c.str(3), c.arg(4))) },
+      "addSet": { c in JSON(Live.addSet(A(c), c.int(1))) },
+      "removeSetAt": { c in Live.removeSetAt(A(c), c.int(1), c.int(2)).map(JSON.object) ?? .null },
+      "addWarmup": { c in JSON(Live.addWarmup(c.arg(0)!, A(c), c.int(1))) },
+      "toggle": { c in
+        let t = Live.toggle(A(c), c.int(1), c.int(2), side: c.arg(3)?.string, now: JS.number(c.arg(4)))
+        return .object(["active": .object(t.active), "checked": .bool(t.checked), "exerciseDone": .bool(t.exerciseDone), "workoutDone": .bool(t.workoutDone)])
+      },
+      "finishAll": { c in finished(Live.finish(tickedAll(c.arg(0), now: JS.number(c.arg(1))), now: JS.number(c.arg(1)))) },
+      "finishAsIs": { c in finished(Live.finish(JS.objectOf(c.arg(0)), now: JS.number(c.arg(1)))) },
+    ])
+  }
 }
