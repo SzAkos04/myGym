@@ -2,13 +2,16 @@ import SwiftUI
 
 @main
 struct MyGymApp: App {
-  private let launch = Launch(environment: ProcessInfo.processInfo.environment)
+  @State private var store = GymStore(demo: Launch(environment: ProcessInfo.processInfo.environment).demo)
+  @Environment(\.scenePhase) private var phase
 
   var body: some Scene {
     WindowGroup {
-      RootView(demo: launch.demo)
+      RootView()
+        .environment(store)
         .tint(Theme.accent)
     }
+    .onChange(of: phase) { _, now in if now == .background { store.flush() } }
   }
 }
 
@@ -18,10 +21,12 @@ enum Theme {
   static let accent = Color(UIColor { $0.userInterfaceStyle == .dark
     ? UIColor(red: 1, green: 0x8a / 255, blue: 0x5c / 255, alpha: 1)
     : UIColor(red: 0xa8 / 255, green: 0x36 / 255, blue: 0x0a / 255, alpha: 1) })
+  /// Text on the accent: black on the light orange of dark mode, white on the dark orange of light mode (the web's --on-acc).
+  static let onAccent = Color(UIColor { $0.userInterfaceStyle == .dark ? .black : .white })
 }
 
 struct RootView: View {
-  let demo: Bool
+  @Environment(GymStore.self) private var store
   @State private var tab: AppTab = .home
 
   var body: some View {
@@ -32,14 +37,19 @@ struct RootView: View {
         }
       }
     }
+    .onAppear { if store.active != nil { tab = .workout } }
   }
 
   @ViewBuilder private func screen(_ t: AppTab) -> some View {
-    // ponytail: placeholders until each screen's milestone (docs/PLAN.md) replaces it.
-    // (Not ContentUnavailableView: its grey calendar glyph fails the contrast audit.)
-    Text(demo ? "Demo data" : "Not built yet")
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .accessibilityIdentifier("screen.\(t.rawValue)")
-      .navigationTitle(t.title)
+    switch t {
+    case .home: HomeView(tab: $tab)
+    case .workout: WorkoutView(tab: $tab)
+    default:
+      // ponytail: placeholders until each screen's milestone (docs/PLAN.md) replaces it.
+      Text(store.demo ? "Demo data" : "Not built yet")
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("screen.\(t.rawValue)")
+        .navigationTitle(t.title)
+    }
   }
 }
