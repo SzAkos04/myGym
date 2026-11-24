@@ -41,9 +41,18 @@ export function run(fn, argsList) {
   })
 }
 
-export function write(name, table) {
+// `setup` is what the Swift side must do before the cases (e.g. register the same custom exercises).
+export function write(name, table, setup) {
   const path = new URL(`../../GymKit/Tests/GymKitTests/Parity/${name}.json`, import.meta.url).pathname
-  writeFileSync(path, JSON.stringify(table))
+  writeFileSync(path, JSON.stringify(setup ? { ...table, $setup: [{ args: [setup] }] } : table))
   const n = Object.values(table).reduce((s, cs) => s + cs.length, 0)
   console.log(`${name}: ${Object.keys(table).length} functions, ${n} cases`)
 }
+
+// Real catalogue ids by kind (kept by hand from the web's catalogue): the logic branches on equipment and body part.
+export const IDS = {
+  bar: ['4721', '11093', '0023', '0025'], ez: ['1506'], smith: ['3856'], trap: ['4842'], db: ['2352', '10182'], kb: ['0517'],
+  bw: ['5965', '4209'], band: ['4087'], cable: ['0007'], lever: ['0009', '0015'], cardio: ['4918', '3531'], legs: ['11093', '5659'],
+  onearm: ['4730', '1276'], assistedNameNotLever: ['4442', '3150'], alias: ['1019', '1055'], unknown: ['nope', '99999']
+}
+export const anyId = r => r.pick(r.pick(Object.values(IDS)))

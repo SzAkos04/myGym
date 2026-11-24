@@ -8,7 +8,7 @@ let package = Package(
   platforms: [.iOS(.v17), .macOS(.v14)],
   products: [.library(name: "GymKit", targets: ["GymKit"])],
   targets: [
-    .target(name: "GymKit"),
+    .target(name: "GymKit", resources: [.copy("Resources")]),
     .testTarget(name: "GymKitTests", dependencies: ["GymKit"], resources: [.copy("Fixtures"), .copy("Parity")])
   ]
 )
