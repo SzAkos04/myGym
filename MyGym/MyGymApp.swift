@@ -53,12 +53,9 @@ struct RootView: View {
     switch t {
     case .home: HomeView(tab: $tab)
     case .workout: WorkoutView(tab: $tab)
-    default:
-      // ponytail: placeholders until each screen's milestone (docs/PLAN.md) replaces it.
-      Text(store.demo ? "Demo data" : "Not built yet")
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityIdentifier("screen.\(t.rawValue)")
-        .navigationTitle(t.title)
+    case .plan: PlanView()
+    case .stats: StatsView()
+    case .exercises: ExercisesView()
     }
   }
 }

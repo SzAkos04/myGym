@@ -55,22 +55,22 @@ public enum Library {
 
   public static func bodyParts(_ list: [Obj]) -> [String] { Array(Set(list.compactMap { $0["bp"]?.string }.filter { !$0.isEmpty })).sorted() }
 
-  public struct Session: Equatable, Sendable {
+  public struct Visit: Equatable, Sendable {
     public let d: String, name: String, sets: [String], top: Double, est: Double?
   }
 
   /// One exercise's sessions, newest first: the work sets done (as setLabel writes them), the top weight, the best
   /// estimated 1RM.
-  public static func history(_ S: JSON?, _ exId: JSON?) -> [Session] {
+  public static func history(_ S: JSON?, _ exId: JSON?) -> [Visit] {
     let speed = Labels.speedUnitOf(S)
-    var out: [Session] = []
+    var out: [Visit] = []
     for w in JS.arrayOf(S["workouts"]).reversed() {
       for e in History.entriesForExercise(w, exId) {
         let done = JS.arrayOf(e["sets"]).filter { WorkoutModel.hasCompletedWork($0) && !WorkoutModel.isWarmupRow($0) }
         guard !done.isEmpty else { continue }
         let cfg: JSON = { var c = JS.objectOf(e["target"]); c["id"] = e["id"]; return .object(c) }()
-        out.append(Session(d: JS.string(w["d"]), name: JS.string(w["name"]), sets: done.map { Labels.setLabel(e["id"], $0, cfg, speedUnit: speed) },
-                           top: History.bestWeightForEntry(e), est: GymKit.Session.bestSetOf(e, GymKit.Session.formulaOf(S)).map { JS.number($0["est"]) }))
+        out.append(Visit(d: JS.string(w["d"]), name: JS.string(w["name"]), sets: done.map { Labels.setLabel(e["id"], $0, cfg, speedUnit: speed) },
+                           top: History.bestWeightForEntry(e), est: Session.bestSetOf(e, Session.formulaOf(S)).map { JS.number($0["est"]) }))
       }
     }
     return out

@@ -264,7 +264,7 @@ private struct TickButton: View {
 }
 
 /// A number typed or stepped: − and + move by `step`, the field takes what you type and saves it when you leave it.
-private struct NumberField: View {
+struct NumberField: View {
   let value: Double
   let unit: String
   let step: Double
@@ -441,7 +441,7 @@ private struct Confetti: View {
 }
 
 /// A label whose whole row is the button and at least 44 points tall (Apple's minimum tap target).
-private struct TapTarget: LabelStyle {
+struct TapTarget: LabelStyle {
   func makeBody(configuration: Configuration) -> some View {
     HStack(spacing: 6) { configuration.icon; configuration.title }
       .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())

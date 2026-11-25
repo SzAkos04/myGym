@@ -38,6 +38,20 @@ extension GymStore {
     Task { await syncNow() }
   }
 
+  /// An exercise's picture or clip on the paired server (exercises.js imgSrc / gifSrc: exercise-media/still|clip/).
+  func mediaURL(_ kind: String, _ file: JSON?) -> URL? {
+    guard let c = connection, let base = ServerLink.url(from: c.server), let f = file?.string, !f.isEmpty else { return nil }
+    return base.appendingPathComponent("exercise-media/\(kind)/\(f)")
+  }
+
+  /// The profile as the web's "Export backup (JSON)" writes it (the running session left out), in a file to share.
+  func backupFile() -> URL? {
+    var raw = doc.raw
+    raw["active"] = nil
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("mygym-backup-\(Dates.todayISO()).json")
+    do { try JSON.object(raw).data().write(to: url, options: .atomic); return url } catch { return nil }
+  }
+
   func queue(_ op: JSON) {
     guard let log = opLog else { return }
     let ops = log.load() + [op]

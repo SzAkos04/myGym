@@ -8,6 +8,7 @@ struct HomeView: View {
   @State private var importing = false
   @State private var importError: String?
   @State private var showSync = false
+  @State private var showSettings = false
 
   var body: some View {
     let iso = Dates.todayISO()
@@ -95,12 +96,15 @@ struct HomeView: View {
     // sync redraws Home at once (it shows "Syncing…"), which cancelled the request it had just sent.
     .refreshable { await Task { await store.syncNow() }.value }
     .sheet(isPresented: $showSync) { SyncView() }
+    .sheet(isPresented: $showSettings) { SettingsView() }
     .background(Color(.systemGroupedBackground))
     .accessibilityIdentifier("screen.home")
     .navigationTitle("Home")
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
+          Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+            .accessibilityIdentifier("menu-settings")
           Button { showSync = true } label: { Label(store.connection == nil ? "Connect to your server" : "Sync", systemImage: "arrow.triangle.2.circlepath") }
             .accessibilityIdentifier("menu-sync")
           // A backup replaces the profile: only for a phone that is not connected (the server's copy wins there).
