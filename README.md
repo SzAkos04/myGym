@@ -15,11 +15,16 @@ Working rules: [CLAUDE.md](CLAUDE.md).
     scripts/renew-on-iphone.sh --force          # build, sign and install
     scripts/install-renew-schedule.sh           # optional: re-sign twice a day before the 7 days run out
 
-There is no sync with the server yet (milestones M3, M4): what you log on the phone stays on the phone.
+**Sync with your myGym server:** Home → ⋯ → *Connect to your server*, the address you open the web app at and the
+code from the web app's Settings → *Pair the mobile app*. Workouts saved on the phone go up as soon as it can reach
+the server (they wait on the phone meanwhile); what the web changes comes down when the app opens, every minute while
+it is open, and on a pull to refresh. A phone that already has workouts the server does not is asked first.
 
 ## Tests
 
-    scripts/test.sh          # GymKit (parity with the web's JavaScript, ~46,000 cases), UI tests, Release build
+    scripts/test.sh          # GymKit (parity with the web's JavaScript, ~46,000 cases), sync against a real local
+                             # myGym API (scripts/it-server.sh, a scratch folder; needs Node 22), UI tests, Release build
+    scripts/sync-it.sh       # only the GymKit sync tests against the local API
     FAST=1 scripts/test.sh   # GymKit only, seconds
 
 The parity goldens come from the web's own code: `node scripts/parity/<module>.mjs` (MYGYM_REPO defaults to

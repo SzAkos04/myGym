@@ -7,6 +7,7 @@ struct HomeView: View {
   @Binding var tab: AppTab
   @State private var importing = false
   @State private var importError: String?
+  @State private var showSync = false
 
   var body: some View {
     let iso = Dates.todayISO()
@@ -19,6 +20,17 @@ struct HomeView: View {
           Text(Date().formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "en_GB"))))
             .font(.subheadline).foregroundStyle(.secondary)
           Text(Today.greeting(hour: Calendar.current.component(.hour, from: Date()))).font(.title2.weight(.bold))
+        }
+        // Only when the sync needs a look: signed out, or workouts that have not reached the server.
+        if store.connection != nil && (store.syncState == .signedOut || store.waiting > 0) {
+          Button { showSync = true } label: {
+            Label {
+              Text(store.syncState == .signedOut ? "Signed out of the server: pair again"
+                   : "\(store.waiting) \(store.waiting == 1 ? "workout" : "workouts") not on the server yet")
+            } icon: { Image(systemName: store.syncState == .signedOut ? "person.crop.circle.badge.exclamationmark" : "icloud.slash") }
+            .font(.subheadline)
+          }
+          .accessibilityIdentifier("sync-banner")
         }
         if store.active != nil {
           Hero(caption: "In progress", title: JS.string(store.active?["name"]), action: "Resume workout", symbol: "play.fill") { tab = .workout }
@@ -40,6 +52,8 @@ struct HomeView: View {
             Text("Get started").font(.title3.weight(.semibold))
             Text("No routines yet. Bring your data over from the web app (Settings → Export backup (JSON)), or try the app with example data.")
               .font(.subheadline).foregroundStyle(.secondary)
+            Button { showSync = true } label: { Label("Connect to your server", systemImage: "link") }
+              .accessibilityIdentifier("connect")
             Button { importing = true } label: { Label("Import a backup", systemImage: "square.and.arrow.down") }
               .accessibilityIdentifier("import-backup")
             Button { store.loadDemo() } label: { Label("Try with demo data", systemImage: "sparkles") }
@@ -77,15 +91,25 @@ struct HomeView: View {
       }
       .padding()
     }
+    // In a task of its own: SwiftUI cancels the refresh action's task when the view redraws mid-refresh, and the
+    // sync redraws Home at once (it shows "Syncing…"), which cancelled the request it had just sent.
+    .refreshable { await Task { await store.syncNow() }.value }
+    .sheet(isPresented: $showSync) { SyncView() }
     .background(Color(.systemGroupedBackground))
     .accessibilityIdentifier("screen.home")
     .navigationTitle("Home")
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          Button { importing = true } label: { Label("Import a backup", systemImage: "square.and.arrow.down") }
-            .disabled(store.active != nil)
+          Button { showSync = true } label: { Label(store.connection == nil ? "Connect to your server" : "Sync", systemImage: "arrow.triangle.2.circlepath") }
+            .accessibilityIdentifier("menu-sync")
+          // A backup replaces the profile: only for a phone that is not connected (the server's copy wins there).
+          if store.connection == nil {
+            Button { importing = true } label: { Label("Import a backup", systemImage: "square.and.arrow.down") }
+              .disabled(store.active != nil)
+          }
         } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("More") }
+        .accessibilityIdentifier("home-menu")
       }
     }
     .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in

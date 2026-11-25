@@ -27,6 +27,7 @@ enum Theme {
 
 struct RootView: View {
   @Environment(GymStore.self) private var store
+  @Environment(\.scenePhase) private var phase
   @State private var tab: AppTab = .home
 
   var body: some View {
@@ -38,6 +39,14 @@ struct RootView: View {
       }
     }
     .onAppear { if store.active != nil { tab = .workout } }
+    // While the app is open: a sync now and every minute after (the web asks every half minute); a return to the
+    // foreground starts it again at once.
+    .task(id: phase) {
+      while phase == .active && !Task.isCancelled {
+        await store.syncNow()
+        try? await Task.sleep(for: .seconds(60))
+      }
+    }
   }
 
   @ViewBuilder private func screen(_ t: AppTab) -> some View {

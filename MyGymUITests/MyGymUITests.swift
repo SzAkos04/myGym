@@ -109,6 +109,131 @@ final class MyGymUITests: XCTestCase {
     XCTAssertFalse(el("load-demo").exists)
   }
 
+  // MARK: sync with a real myGym API (scripts/test.sh starts one on a scratch folder; skipped without it)
+
+  /// The web's side of the sync tests: the scratch server's profile, by its browser cookie.
+  struct Web {
+    let base: URL, cookie: String
+    static var fromEnv: Web? {
+      let e = ProcessInfo.processInfo.environment
+      guard let u = e["MYGYM_IT_URL"].flatMap(URL.init(string:)), let c = e["MYGYM_IT_COOKIE"] else { return nil }
+      return Web(base: u, cookie: c)
+    }
+    func call(_ method: String, _ path: String, _ body: Any? = nil) throws -> [String: Any] {
+      var r = URLRequest(url: base.appendingPathComponent(path))
+      r.httpMethod = method
+      r.setValue(cookie, forHTTPHeaderField: "Cookie")
+      if let body { r.httpBody = try JSONSerialization.data(withJSONObject: body); r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+      var out: (Data?, Int) = (nil, 0)
+      let done = DispatchSemaphore(value: 0)
+      URLSession.shared.dataTask(with: r) { d, resp, _ in out = (d, (resp as? HTTPURLResponse)?.statusCode ?? 0); done.signal() }.resume()
+      done.wait()
+      guard out.1 == 200, let d = out.0, let o = try JSONSerialization.jsonObject(with: d) as? [String: Any] else {
+        throw NSError(domain: "web", code: out.1, userInfo: [NSLocalizedDescriptionKey: "\(method) \(path): \(out.1)"])
+      }
+      return o
+    }
+    var state: [String: Any] { get throws { (try call("GET", "/api/data")["state"] as? [String: Any]) ?? [:] } }
+    /// A write the way the web makes one: over the revision it read.
+    func edit(_ change: (inout [String: Any]) -> Void) throws {
+      let got = try call("GET", "/api/data")
+      var s = (got["state"] as? [String: Any]) ?? [:]
+      change(&s)
+      var body: [String: Any] = ["state": s, "baseRev": got["rev"] ?? 0]
+      if let wid = s["_wid"] { body["baseWid"] = wid }
+      _ = try call("PUT", "/api/data", body)
+    }
+    func pairCode() throws -> String { try call("POST", "/api/pair/create", [String: Any]())["code"] as! String }
+  }
+
+  private func freshDataDir() -> String {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mygym-ui-\(UUID().uuidString)").path
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
+  private func connect(_ web: Web) throws {
+    el("pair-address").tap()
+    el("pair-address").typeText(web.base.absoluteString)
+    el("pair-code").tap()
+    el("pair-code").typeText(try web.pairCode())
+    el("pair-connect").tap()
+  }
+
+  /// A new phone, paired with the code the web hands out: it shows the web's routines, a workout saved on it lands on
+  /// the server with everything of the web's kept, and a change made on the web comes down on a pull to refresh.
+  func testPairingThenAWorkoutReachesTheServerAndTheWebsChangesComeBack() throws {
+    let web = try XCTUnwrap(Web.fromEnv, "scripts/test.sh starts the server")
+    try web.edit { s in
+      s["unit"] = "kg"
+      s["routines"] = [["id": "r-it", "name": "Server Push", "ex": [["id": "0025", "sets": 2, "reps": 5, "weight": 60]]]]
+      s["workouts"] = [[String: Any]]()
+      s["webOnly"] = ["kept": [1, "two", true]]
+    }
+    app.terminate()
+    app.launchEnvironment = ["MYGYM_DATA_DIR": freshDataDir()]
+    app.launch()
+
+    el("connect").tap()
+    try connect(web)
+    XCTAssertTrue(shows(el("sync-status"), 10), "connected")
+    el("sync-done").tap()
+    XCTAssertTrue(shows(el("start-r-it"), 5), "the web's routine is on the phone")
+
+    el("start-r-it").tap()
+    XCTAssertTrue(shows(el("tick-0-0")))
+    el("tick-0-0").tap()
+    el("finish").tap()
+    app.alerts.buttons["Tick all and save"].tap()
+    XCTAssertTrue(shows(el("summary-done"), 5))
+    el("summary-done").tap()
+
+    var server: [String: Any] = [:]
+    for _ in 0..<40 {
+      server = try web.state
+      if ((server["workouts"] as? [Any]) ?? []).count == 1 { break }
+      Thread.sleep(forTimeInterval: 0.25)
+    }
+    let workouts = (server["workouts"] as? [[String: Any]]) ?? []
+    XCTAssertEqual(workouts.count, 1, "the workout reached the server")
+    XCTAssertEqual(workouts.first?["name"] as? String, "Server Push")
+    XCTAssertEqual((server["webOnly"] as? [String: Any])?["kept"] as? NSArray, [1, "two", true] as NSArray, "the web's own field went back untouched")
+    XCTAssertNil(server["active"])
+    XCTAssertFalse(el("sync-banner").exists, "nothing waiting")
+
+    // The web renames the routine; a pull to refresh brings it down.
+    try web.edit { s in
+      var rs = s["routines"] as! [[String: Any]]; rs[0]["name"] = "Renamed On The Web"; s["routines"] = rs
+    }
+    // Pull to refresh, the way a thumb does it: from near the top, a long way down.
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+    XCTAssertTrue(shows(app.staticTexts["Renamed On The Web"], 10), "a pull to refresh syncs")
+  }
+
+  /// A phone with workouts of its own (here the demo's) is asked before anything is uploaded; "Leave them out" uploads
+  /// nothing and the phone shows the server's profile.
+  func testAFirstPairingAsksBeforeUploadingThePhonesWorkouts() throws {
+    let web = try XCTUnwrap(Web.fromEnv, "scripts/test.sh starts the server")
+    try web.edit { s in
+      s["routines"] = [["id": "r-only-server", "name": "Only On Server", "ex": [[String: Any]]()]]
+      s["workouts"] = [[String: Any]]()
+    }
+    app.terminate()
+    app.launchEnvironment = ["MYGYM_DATA_DIR": freshDataDir(), "MYGYM_SEED": "demo"]
+    app.launch()
+    el("home-menu").tap()
+    el("menu-sync").tap()
+    try connect(web)
+    let alert = app.alerts.firstMatch
+    XCTAssertTrue(shows(alert, 10))
+    XCTAssertTrue(alert.label.contains("workouts the server does not"), alert.label)
+    alert.buttons["Leave them out"].tap()
+    XCTAssertTrue(shows(el("sync-status"), 10))
+    el("sync-done").tap()
+    XCTAssertTrue(shows(el("start-r-only-server"), 5), "the server's profile")
+    XCTAssertEqual(((try web.state["workouts"] as? [Any]) ?? []).count, 0, "nothing was uploaded")
+  }
+
   /// Adding and removing sets, a warm-up, and typing a weight: the screen follows every edit.
   func testEditingTheSetsOfAnExercise() {
     startButton.tap()

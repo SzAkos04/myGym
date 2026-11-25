@@ -27,8 +27,27 @@ final class GymStore {
   }
   static let autoRestKey = "autoRest"
 
+  // MARK: sync state (GymStore+Sync.swift); none in demo mode
+  /// The folder the document lives in (nil in demo mode): the connection file and the operation log sit beside it.
+  let dir: URL?
+  /// The server this phone is paired with, and whose profile it is.
+  var connection: Connection?
+  struct Connection: Codable, Equatable { var server: String; var account: String }
+  enum SyncState: Equatable { case idle, syncing, offline(String), signedOut }
+  var syncState: SyncState = .idle
+  var lastSynced: Date?
+  /// Workouts saved here and not on the server yet.
+  var waiting = 0
+  /// A first pairing that found workouts only on this phone: upload them, or leave them out (PairingSheet asks).
+  var pendingUpload: [JSON]?
+  var pendingServer: Obj?
+  @ObservationIgnored var syncing = false
+  @ObservationIgnored var syncAgain = false
+  @ObservationIgnored var renewed = false
+
   init(launch: Launch) {
     demo = launch.demo
+    dir = launch.demo ? nil : launch.dataDir.map { URL(fileURLWithPath: $0) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     autoRest = !launch.demo && UserDefaults.standard.bool(forKey: Self.autoRestKey)
     let demoDoc = { Bundle.main.url(forResource: "demo-state", withExtension: "json").flatMap { try? GymDocument(data: Data(contentsOf: $0)) } ?? GymDocument() }
     if demo {
@@ -47,6 +66,7 @@ final class GymStore {
       }
     }
     Catalog.shared.registerCustom(doc.raw["customEx"])
+    loadConnection()
   }
 
   var S: JSON { .object(doc.raw) }
@@ -54,7 +74,7 @@ final class GymStore {
   var routines: [JSON] { doc.routines }
   var restSec: Double { doc.restSec }
 
-  private func commit(_ raw: [String: JSON]) {
+  func commit(_ raw: [String: JSON]) {
     doc.raw = raw
     guard let file else { return }
     let snapshot = doc
@@ -144,9 +164,15 @@ final class GymStore {
       }
     }
     guard let f = Live.finish(raw, now: Date().timeIntervalSince1970 * 1000) else { return }
+    let before = JS.objectOf(doc.raw["exWeights"])
     commit(f.state)
     rest = nil
     summary = f
+    // Paired: the workout goes to the server as an operation (and stays here meanwhile), right away when it can.
+    if connection != nil {
+      queue(Sync.finishedOp(workout: f.workout, exWeightsBefore: before, exWeightsAfter: JS.objectOf(f.state["exWeights"])))
+      Task { await syncNow() }
+    }
   }
 
   // MARK: the whole profile

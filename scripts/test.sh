@@ -1,6 +1,6 @@
 #!/bin/sh
-# Everything that can be checked without the iPhone: the logic (GymKit, `swift test` on the Mac), then the
-# app itself in the Simulator (MyGymUITests, demo mode, light and dark contrast), then a Release build for a
+# Everything that can be checked without the iPhone: the logic (GymKit, `swift test` on the Mac), the sync against a
+# real myGym API on a scratch folder (scripts/it-server.sh), then the app itself in the Simulator (MyGymUITests, demo mode, light and dark contrast), then a Release build for a
 # real iPhone (unsigned, so it needs no phone or account).
 #   FAST=1 scripts/test.sh            # GymKit only, while iterating
 #   SIM="iPhone 17" scripts/test.sh   # another Simulator than "iPhone 11 Pro Max test"
@@ -10,6 +10,14 @@ echo "== gymkit";  (cd GymKit && swift test --quiet)
 [ -n "${FAST:-}" ] && { echo ok; exit 0; }
 
 mkdir -p build
+# A real myGym API on a scratch folder for the sync tests (GymKit's and the UI test's); without Node they are skipped.
+. scripts/it-server.sh
+trap it_server_stop EXIT
+if it_server_start; then
+  echo "== sync tests against the real API"
+  (cd GymKit && MYGYM_IT_CODE=$(it_pair_code) swift test --quiet --filter SyncLiveServerTests) || { echo "SYNC TESTS FAILED"; exit 1; }
+  export TEST_RUNNER_MYGYM_IT_URL=$MYGYM_IT_URL TEST_RUNNER_MYGYM_IT_COOKIE=$MYGYM_IT_COOKIE
+fi
 SIM=${SIM:-iPhone 11 Pro Max test}
 echo "== ui tests on $SIM"
 if ! xcodebuild test -project MyGym.xcodeproj -scheme MyGym -derivedDataPath build/sim CODE_SIGN_IDENTITY=- \

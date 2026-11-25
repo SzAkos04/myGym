@@ -19,7 +19,8 @@ public enum Sync {
     for op in ops where op["kind"] == .string("finished") {
       guard let w = op["workout"]?.object else { continue }
       var workouts = JS.arrayOf(out["workouts"])
-      if !workouts.contains(where: { $0["id"] == w["id"] }) { workouts.append(.object(w)) }
+      let key = workoutKey(.object(w))
+      if !workouts.contains(where: { workoutKey($0) == key }) { workouts.append(.object(w)) }
       out["workouts"] = .array(workouts)
       var exW = JS.objectOf(out["exWeights"])
       for (id, v) in JS.objectOf(op["exWeights"]) {
@@ -31,13 +32,53 @@ public enum Sync {
     return out
   }
 
+  /// Which workout this is, the way the web tells them apart (session-edit.js, history.js pinnedNoteFor): its id,
+  /// else its day and start, for a workout logged before workouts had ids.
+  public static func workoutKey(_ w: JSON?) -> String {
+    !JS.isNullish(w["id"]) ? JS.string(w["id"]) : "\(JS.string(w["d"]))|\(JS.string(w["start"]))"
+  }
+
+  /// The workouts this phone has and the server does not, oldest first as they are stored.
+  public static func onlyHere(local: Obj, server: Obj) -> [JSON] {
+    let there = Set(JS.arrayOf(server["workouts"]).map(workoutKey))
+    return JS.arrayOf(local["workouts"]).filter { !there.contains(workoutKey($0)) }
+  }
+
+  /// Uploading workouts the server has never seen (a first pairing): one `finished` operation each, carrying the
+  /// confirmed weight its best set would make, which replay applies only where it beats the server's.
+  public static func uploadOps(_ workouts: [JSON]) -> [JSON] {
+    workouts.map { w in
+      var raised: Obj = [:]
+      for e in JS.arrayOf(w["entries"]) {
+        let best = History.bestWeightForEntry(e)
+        let key = JS.string(e["id"])
+        guard best > 0, Exercises.beatsWeight(e["id"], best, JS.or0(raised[key]?["w"])) else { continue }
+        var o: Obj = ["w": .num(best)]; o["d"] = w["d"]
+        raised[key] = .object(o)
+      }
+      return finishedOp(workout: JS.objectOf(w), exWeightsBefore: [:], exWeightsAfter: raised)
+    }
+  }
+
   /// What goes to the server: everything but the session running on this phone (the server drops it anyway).
   public static func forPush(_ doc: Obj) -> Obj { var d = doc; d["active"] = nil; return d }
 
   /// The server's document as this phone's, with the session that is running here kept.
   public static func adopt(server: Obj, local: Obj) -> Obj { var d = server; d["active"] = local["active"]; return d }
 
-  public struct Outcome: Sendable { public let doc: Obj; public let changed: Bool; public let sent: Int }
+  public struct Outcome: Sendable {
+    public let doc: Obj; public let changed: Bool; public let sent: Int
+    public init(doc: Obj, changed: Bool, sent: Int) { self.doc = doc; self.changed = changed; self.sent = sent }
+  }
+
+  /// What the phone keeps once a sync returns, when things went on here while it ran: the operations it sent leave
+  /// the log (they are the oldest; newer ones were appended), what came down is taken with the session running
+  /// now, and the operations still queued are played onto it again so a workout finished meanwhile stays shown.
+  public static func settle(_ out: Outcome, current: Obj, ops: [JSON]) -> (doc: Obj, remaining: [JSON]) {
+    let remaining = Array(ops.dropFirst(out.sent))
+    guard out.changed else { return (current, remaining) }
+    return (replay(remaining, onto: adopt(server: out.doc, local: current)), remaining)
+  }
 
   /// One sync. With nothing to send: ask the revision, and read the document only when it moved. With operations:
   /// read, play them on, write over that revision; on a conflict, again on the copy the 409 carried (three tries).
