@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 /// Today's training and every routine with what it is set to next time. Starting one opens the Workout tab.
@@ -8,53 +9,75 @@ struct HomeView: View {
   @State private var importError: String?
 
   var body: some View {
-    let today = Today.routineIds(store.S, Dates.todayISO())
-    List {
-      if store.active != nil {
-        Section {
-          Button { tab = .workout } label: {
-            Label("Resume workout", systemImage: "play.circle.fill").font(.headline)
-          }
-          .accessibilityIdentifier("resume")
+    let iso = Dates.todayISO()
+    let today = Today.routineIds(store.S, iso)
+    let week = Today.week(store.S, iso)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 2) {
+          // English, like the rest of the UI (the phone's region would make it "November 24., Tuesday")
+          Text(Date().formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "en_GB"))))
+            .font(.subheadline).foregroundStyle(.secondary)
+          Text(Today.greeting(hour: Calendar.current.component(.hour, from: Date()))).font(.title2.weight(.bold))
         }
-      }
-      if store.routines.isEmpty {
-        Section {
-          Text("No routines yet. Bring your data over from the web app (Settings → Export backup (JSON)), or try the app with example data.")
-            .font(.subheadline)
-          Button { importing = true } label: { Label("Import a backup", systemImage: "square.and.arrow.down") }
-            .accessibilityIdentifier("import-backup")
-          Button { store.loadDemo() } label: { Label("Try with demo data", systemImage: "sparkles") }
-            .accessibilityIdentifier("load-demo")
-        } header: { Text("Get started") }
-      }
-      Section("Today") {
-        if today.isEmpty {
-          Text("Rest day").foregroundStyle(.secondary)
+        if store.active != nil {
+          Hero(caption: "In progress", title: JS.string(store.active?["name"]), action: "Resume workout", symbol: "play.fill") { tab = .workout }
+            .accessibilityIdentifier("resume")
+        } else if !today.isEmpty {
+          let rs = today.compactMap(routine)
+          Hero(caption: "Today · \(rs.reduce(0) { $0 + JS.arrayOf($1["ex"]).count }) exercises",
+               title: Session.deriveSessionName(rs.map { JS.string($0["name"]) }) ?? "Workout",
+               action: "Start workout", symbol: "play.fill") { start(today) }
+            .accessibilityIdentifier("start-today")
+        } else if !store.routines.isEmpty {
+          Card {
+            Text("Rest day").font(.title3.weight(.semibold))
+            Text("Nothing planned today. Any routine below still starts a workout.").font(.subheadline).foregroundStyle(.secondary)
+          }
+        }
+        if store.routines.isEmpty {
+          Card {
+            Text("Get started").font(.title3.weight(.semibold))
+            Text("No routines yet. Bring your data over from the web app (Settings → Export backup (JSON)), or try the app with example data.")
+              .font(.subheadline).foregroundStyle(.secondary)
+            Button { importing = true } label: { Label("Import a backup", systemImage: "square.and.arrow.down") }
+              .accessibilityIdentifier("import-backup")
+            Button { store.loadDemo() } label: { Label("Try with demo data", systemImage: "sparkles") }
+              .accessibilityIdentifier("load-demo")
+          }
         } else {
-          Button { start(today) } label: {
-            Label(Session.deriveSessionName(today.compactMap(routine).map { JS.string($0["name"]) }) ?? "Workout", systemImage: "play.fill")
-              .font(.headline)
-          }
-          .disabled(store.active != nil)
-          .accessibilityIdentifier("start-today")
+          let up = Today.goesUp(store.S, today)
+          if !up.isEmpty { GoesUpCard(items: up) }
+          WeekCard(days: Today.weekDays(store.S, iso), done: week.done, planned: week.planned, streak: Today.streakWeeks(store.S, iso))
+          if let last = Today.lastSession(store.S, iso) { LastCard(last: last, records: Today.recentRecords(store.S, limit: 3), unit: store.doc.unit) }
+          ProgressSection(lifts: Today.liftTrends(store.S, iso, weeks: 8, limit: 4), bodyweight: Today.bodyweightTrend(store.S, iso, weeks: 4),
+                          month: Today.monthDays(store.S, iso), unit: store.doc.unit)
         }
-      }
-      ForEach(Array(store.routines.enumerated()), id: \.offset) { _, r in
-        Section(JS.string(r["name"])) {
-          ForEach(Array(JS.arrayOf(r["ex"]).enumerated()), id: \.offset) { k, cfg in
-            VStack(alignment: .leading, spacing: 2) {
-              Text(Today.exerciseName(cfg["id"]))
-              Text(store.nextLine(cfg, routine: r)).font(.subheadline).foregroundStyle(.secondary)
-                .accessibilityIdentifier("next-\(JS.string(r["id"]))-\(k)")
+        ForEach(Array(store.routines.enumerated()), id: \.offset) { _, r in
+          Card {
+            HStack {
+              Text(JS.string(r["name"])).font(.title3.weight(.semibold))
+              Spacer()
+              Button("Start") { start([r["id"] ?? .null]) }
+                .buttonStyle(.bordered).buttonBorderShape(.capsule).fontWeight(.semibold)
+                .disabled(store.active != nil)
+                .accessibilityLabel("Start \(JS.string(r["name"]))")
+                .accessibilityIdentifier("start-\(JS.string(r["id"]))")
+            }
+            ForEach(Array(JS.arrayOf(r["ex"]).enumerated()), id: \.offset) { k, cfg in
+              VStack(alignment: .leading, spacing: 2) {
+                Text(Today.exerciseName(cfg["id"]))
+                Text(store.nextLine(cfg, routine: r)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                  .accessibilityIdentifier("next-\(JS.string(r["id"]))-\(k)")
+              }
+              .padding(.top, 4)
             }
           }
-          Button("Start \(JS.string(r["name"]))") { start([r["id"] ?? .null]) }
-            .disabled(store.active != nil)
-            .accessibilityIdentifier("start-\(JS.string(r["id"]))")
         }
       }
+      .padding()
     }
+    .background(Color(.systemGroupedBackground))
     .accessibilityIdentifier("screen.home")
     .navigationTitle("Home")
     .toolbar {
@@ -79,4 +102,192 @@ struct HomeView: View {
 
   private func routine(_ id: JSON) -> JSON? { store.routines.first { $0["id"] == id } }
   private func start(_ ids: [JSON]) { store.start(ids); tab = .workout }
+}
+
+/// The orange card at the top of Home: today's session (or the one running), one tap to start it.
+private struct Hero: View {
+  let caption: String, title: String, action: String, symbol: String
+  let tap: () -> Void
+
+  var body: some View {
+    Button(action: tap) {
+      VStack(alignment: .leading, spacing: 6) {
+        Text(caption).font(.subheadline)
+        Text(title).font(.title2.weight(.bold)).lineLimit(2)
+        Label(action, systemImage: symbol).font(.headline).padding(.top, 6)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(18)
+      .foregroundStyle(Theme.onAccent)
+      .background(alignment: .trailing) {
+        Image(systemName: "dumbbell.fill").font(.system(size: 96)).rotationEffect(.degrees(-30))
+          .foregroundStyle(Theme.onAccent.opacity(0.14)).offset(x: 18).accessibilityHidden(true)
+      }
+      .background(Theme.accent, in: RoundedRectangle(cornerRadius: 20))
+      .clipShape(RoundedRectangle(cornerRadius: 20))
+    }
+    .buttonStyle(.plain)
+  }
+}
+
+/// This week at a glance: a dot per day (filled when trained, ringed today, outlined when planned), the count
+/// against the plan and the streak of training weeks.
+private struct WeekCard: View {
+  let days: [Today.Day]
+  let done: Int, planned: Int, streak: Int
+
+  var body: some View {
+    Card {
+      HStack(alignment: .firstTextBaseline) {
+        Text("This week").font(.headline)
+        Text(planned > 0 ? "\(done)/\(planned)" : "\(done)").font(.headline.monospacedDigit()).foregroundStyle(.secondary)
+        Spacer()
+        if streak > 0 {
+          Label("\(streak) \(streak == 1 ? "week" : "weeks")", systemImage: "flame.fill")
+            .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+            .symbolEffect(.bounce, options: .nonRepeating, value: streak)
+        }
+      }
+      HStack(spacing: 0) {
+        ForEach(days, id: \.iso) { d in
+          VStack(spacing: 6) {
+            ZStack {
+              Circle().fill(d.trained ? Theme.accent : Color.clear)
+              Circle().strokeBorder(d.today ? Theme.accent : Color(.tertiaryLabel), lineWidth: d.today ? 2.5 : (d.planned && !d.trained ? 1.5 : 0))
+              if d.trained { Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(Theme.onAccent) }
+            }
+            .frame(width: 30, height: 30)
+            Text(d.letter).font(.caption.weight(d.today ? .bold : .regular)).foregroundStyle(d.today ? .primary : .secondary)
+          }
+          .frame(maxWidth: .infinity)
+        }
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Trained on \(days.filter(\.trained).count) of 7 days")
+    }
+  }
+}
+
+/// The weights that go up in today's session, each with how much: the first thing worth knowing today.
+private struct GoesUpCard: View {
+  let items: [Today.Up]
+
+  var body: some View {
+    Card {
+      Label("Goes up today", systemImage: "arrow.up.right").font(.headline).foregroundStyle(Theme.accent)
+      ForEach(items, id: \.id) { u in
+        HStack {
+          Text(Today.exerciseName(.string(u.id))).lineLimit(1)
+          Spacer()
+          Text(u.text).font(.subheadline.weight(.semibold).monospacedDigit())
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .foregroundStyle(Theme.accent).background(Theme.accent.opacity(0.15), in: Capsule())
+        }
+      }
+    }
+  }
+}
+
+/// The last session in a line, and the records set lately as chips.
+private struct LastCard: View {
+  let last: Today.Last
+  let records: [Today.Record]
+  let unit: String
+
+  var body: some View {
+    Card {
+      HStack(alignment: .firstTextBaseline) {
+        Text("Last time").font(.headline)
+        Spacer()
+        Text(last.daysAgo == 0 ? "today" : last.daysAgo == 1 ? "yesterday" : "\(last.daysAgo) days ago").font(.subheadline).foregroundStyle(.secondary)
+      }
+      Text([last.name, last.mins > 0 ? "\(last.mins) min" : nil, "\(Today.num(last.volume / 1000, decimals: 1)) t"].compactMap { $0 }.joined(separator: " · "))
+        .monospacedDigit()
+      if !records.isEmpty {
+        Text(records.count == 1 ? "Latest record" : "Latest records").font(.subheadline).foregroundStyle(.secondary).padding(.top, 2)
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 6) {
+            ForEach(records, id: \.id) { r in
+              Label("\(Today.exerciseName(.string(r.id))) \(Today.num(r.weight)) \(unit)", systemImage: "trophy.fill")
+                .font(.subheadline.weight(.semibold)).lineLimit(1)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .foregroundStyle(Theme.accent).background(Theme.accent.opacity(0.15), in: Capsule())
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// The lifts trained most lately with their estimated 1RM line, the bodyweight trend, and the month's training days.
+private struct ProgressSection: View {
+  let lifts: [Today.Trend]
+  let bodyweight: Today.Trend?
+  let month: (offset: Int, days: [Today.Day])
+  let unit: String
+
+  var body: some View {
+    let tiles = lifts.map { ($0, Today.exerciseName(.string($0.id)), "est. 1RM", "8 wk") } + (bodyweight.map { [($0, "Bodyweight", "", "4 wk")] } ?? [])
+    if !tiles.isEmpty {
+      LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+        ForEach(tiles, id: \.1) { t, name, what, span in TrendTile(trend: t, name: name, what: what, span: span, unit: unit) }
+      }
+    }
+    Card {
+      HStack {
+        Text(month.days.first.flatMap { Dates.noon($0.iso) }?.formatted(.dateTime.month(.wide).locale(Locale(identifier: "en_GB"))) ?? "").font(.headline)
+        Spacer()
+        Text("\(month.days.filter(\.trained).count) workouts").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+      }
+      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 5) {
+        ForEach(0..<month.offset, id: \.self) { _ in Color.clear.frame(height: 22) }
+        ForEach(month.days, id: \.iso) { d in
+          RoundedRectangle(cornerRadius: 5)
+            .fill(d.trained ? Theme.accent : Color(.tertiarySystemFill))
+            .overlay { if d.today { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary, lineWidth: 1.5) } }
+            .frame(height: 22)
+        }
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Trained on \(month.days.filter(\.trained).count) days this month")
+    }
+  }
+}
+
+/// A number, its change over the span (orange when it went up), and its line.
+private struct TrendTile: View {
+  let trend: Today.Trend
+  let name: String, what: String, span: String, unit: String
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+      Text("\(Today.num(trend.now)) \(unit)").font(.title3.weight(.bold).monospacedDigit())
+      Text("\(trend.delta >= 0 ? "+" : "")\(Today.num(trend.delta)) in \(span)").font(.caption.weight(.semibold).monospacedDigit())
+        .foregroundStyle(trend.delta > 0 && what != "" ? Theme.accent : Color.secondary)
+      Chart(Array(trend.points.enumerated()), id: \.offset) { i, y in
+        LineMark(x: .value("Session", i), y: .value(what, y)).interpolationMethod(.catmullRom)
+          .foregroundStyle(trend.delta > 0 && what != "" ? Theme.accent : Color.secondary)
+      }
+      .chartXAxis(.hidden).chartYAxis(.hidden).chartYScale(domain: .automatic(includesZero: false))
+      .frame(height: 30).accessibilityHidden(true)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(14)
+    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    .accessibilityElement(children: .combine)
+  }
+}
+
+/// A rounded tile on the grouped background, the screens' one container.
+struct Card<Content: View>: View {
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) { content }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(16)
+      .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+  }
 }

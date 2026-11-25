@@ -416,6 +416,7 @@ func undef(_ v: JSON?) -> JSON? { v }
       },
       "finishAll": { c in finished(Live.finish(tickedAll(c.arg(0), now: JS.number(c.arg(1))), now: JS.number(c.arg(1)))) },
       "finishAsIs": { c in finished(Live.finish(JS.objectOf(c.arg(0)), now: JS.number(c.arg(1)))) },
+      "markAllSetsDone": { c in Live.markAllSetsDone(A(c))["entries"] ?? .null },
     ])
   }
 }

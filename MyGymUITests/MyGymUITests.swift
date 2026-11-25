@@ -40,22 +40,20 @@ final class MyGymUITests: XCTestCase {
     start.tap()
     XCTAssertTrue(shows(el("screen.workout")))
 
-    let open = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tick-' AND label == 'Not done'"))
-    var ticked = 0
-    for _ in 0..<200 {
-      if el("rest-skip").exists { el("rest-skip").tap() }
-      guard open.count > 0 else { break }
-      if let b = open.allElementsBoundByIndex.first(where: \.isHittable) { b.tap(); ticked += 1 }
-      else { app.swipeUp(velocity: .fast) }
-    }
-    XCTAssertEqual(open.count, 0, "every set ticked")
-    XCTAssertGreaterThan(ticked, 5)
-
-    el("finish").tap()
-    let confirm = app.buttons["Finish and save"].firstMatch
-    XCTAssertTrue(shows(confirm))
-    confirm.tap()
+    // One set by hand, the rest from the save alert: no scrolling through the whole session.
+    XCTAssertTrue(shows(el("tick-0-0")))
+    el("tick-0-0").tap()
+    XCTAssertEqual(el("tick-0-0").label, "Done")
+    let bar = el("finish")
+    XCTAssertTrue(bar.label.hasPrefix("Save workout"), bar.label)
+    let count = bar.label.firstMatch(of: /(\d+)\/(\d+) sets/)
+    XCTAssertTrue(count?.1 == "1" && Int(count?.2 ?? "") ?? 0 > 5, "the save bar counts the sets: \(bar.label)")
+    bar.tap()
+    let alert = app.alerts.firstMatch
+    XCTAssertTrue(shows(alert), "an alert in the middle of the screen")
+    alert.buttons["Tick all and save"].tap()
     XCTAssertTrue(shows(el("summary-done"), 5))
+    XCTAssertTrue(el("summary-volume").label.hasSuffix(" kg"), "the volume, big, in the profile's unit")
     el("summary-done").tap()
 
     XCTAssertTrue(shows(el("screen.home")))
@@ -88,7 +86,7 @@ final class MyGymUITests: XCTestCase {
     XCTAssertEqual(el("tick-0-0").label, "Done")
 
     el("finish").tap()
-    app.buttons["Finish and save"].firstMatch.tap()
+    app.alerts.buttons["Tick all and save"].tap()
     XCTAssertTrue(shows(el("summary-done"), 5))
     el("summary-done").tap()
     app.terminate()
@@ -134,6 +132,72 @@ final class MyGymUITests: XCTestCase {
     XCTAssertEqual(app.textFields["w-0-2"].value as? String, "42.5", "a typed weight cascades onto the next open work set")
   }
 
+  /// "Discard unfinished and save": the workout keeps only the set that was done.
+  func testDiscardingTheUnfinishedSetsSavesOnlyWhatWasDone() {
+    startButton.tap()
+    XCTAssertTrue(shows(el("tick-0-0")))
+    el("tick-0-0").tap()
+    el("finish").tap()
+    XCTAssertTrue(shows(app.alerts.firstMatch))
+    app.alerts.buttons["Discard unfinished and save"].tap()
+    XCTAssertTrue(shows(el("summary-line"), 5))
+    XCTAssertTrue(el("summary-line").label.hasSuffix("1 set"), el("summary-line").label)
+  }
+
+  /// The summary swiped away instead of Done: Home, as with Done, not an empty Workout tab.
+  func testSwipingTheSummaryAwayGoesHome() {
+    startButton.tap()
+    XCTAssertTrue(shows(el("tick-0-0")))
+    el("tick-0-0").tap()
+    el("finish").tap()
+    app.alerts.buttons["Tick all and save"].tap()
+    XCTAssertTrue(shows(el("summary-volume"), 5))
+    // From the sheet's top edge: a swipe on the content only scrolls it.
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+    XCTAssertTrue(shows(el("screen.home"), 5))
+  }
+
+  /// No rest timer unless it is switched on (the workout's ⋯ menu); then a ticked set starts one.
+  func testTheRestTimerIsOffUntilSwitchedOn() {
+    startButton.tap()
+    XCTAssertTrue(shows(el("tick-0-0")))
+    el("tick-0-0").tap()
+    XCTAssertFalse(el("rest-time").waitForExistence(timeout: 1), "no rest by default")
+    el("workout-menu").tap()
+    XCTAssertTrue(shows(el("rest-toggle")))
+    el("rest-toggle").tap()
+    el("tick-0-1").tap()
+    XCTAssertTrue(shows(el("rest-time")), "switched on, a ticked set starts the rest")
+  }
+
+  /// Every button can be hit with a thumb: Apple's 44 × 44 points (the hit-region audit), on Home and in a workout
+  /// with the rest timer showing, and measured directly on the set rows' controls.
+  func testTapTargetsAreAtLeast44Points() throws {
+    var found: [String] = []
+    func audit(_ screen: String) throws {
+      let tabBar = app.tabBars.firstMatch.frame.insetBy(dx: 0, dy: -40)
+      try app.performAccessibilityAudit(for: .hitRegion) { issue in
+        if issue.element.map({ $0.frame.intersects(tabBar) }) != true {
+          found.append("\(screen): \(issue.element?.label ?? "?") \(issue.element.map { "\($0.frame.size)" } ?? "") – \(issue.compactDescription)")
+        }
+        return true
+      }
+    }
+    try audit("Home")
+    startButton.tap()
+    XCTAssertTrue(shows(el("tick-0-0")))
+    el("workout-menu").tap()
+    el("rest-toggle").tap()
+    el("tick-0-0").tap()
+    XCTAssertTrue(shows(el("rest-time")))
+    try audit("Workout")
+    for id in ["w-0-1-minus", "w-0-1-plus", "r-0-1-minus", "r-0-1-plus", "tick-0-1", "add-set-0", "add-warmup-0", "remove-set-0", "rest-plus", "rest-skip"] {
+      let f = el(id).frame
+      if f.width < 44 || f.height < 44 { found.append("\(id): \(f.size)") }
+    }
+    XCTAssertEqual(found, [], found.joined(separator: "\n"))
+  }
+
   /// Text must stand out from its background in light and dark mode alike, on every tab and inside a workout.
   func testContrastInLightAndDarkMode() throws {
     addTeardownBlock { XCUIDevice.shared.appearance = .light }  // the simulator keeps it
@@ -152,6 +216,18 @@ final class MyGymUITests: XCTestCase {
           }
           return true
         }
+      }
+    }
+    // The summary after saving, in both modes too.
+    tab("Workout")
+    el("finish").tap()
+    app.alerts.buttons["Tick all and save"].tap()
+    XCTAssertTrue(shows(el("summary-done"), 5))
+    for mode in [XCUIDevice.Appearance.light, .dark] {
+      XCUIDevice.shared.appearance = mode
+      try app.performAccessibilityAudit(for: .contrast) { issue in
+        if !issue.compactDescription.contains("nearly") { found.append("\(mode == .dark ? "dark" : "light") · summary: \(issue.element?.label ?? "?") – \(issue.compactDescription)") }
+        return true
       }
     }
     XCTAssertEqual(found, [], found.joined(separator: "\n"))

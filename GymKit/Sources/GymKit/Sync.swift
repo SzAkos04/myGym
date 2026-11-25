@@ -1,0 +1,165 @@
+import Foundation
+
+/// Sync with the myGym server without porting the web's merge (docs/PLAN.md §0): what the phone changes is kept as
+/// operations; a push reads the server's document, plays the operations onto it and writes it back over exactly that
+/// revision (`baseRev`, `baseWid`). The server then stamps the change itself (api/sync-stamps.js, a writer that does
+/// not stamp), and a 409 hands back its newer copy to play the operations onto again. Nothing the phone does not
+/// own is ever rebuilt, so the web's fields go back as they came.
+public enum Sync {
+  /// A finished workout: the workout itself, and the confirmed weights it raised (and only those).
+  public static func finishedOp(workout: Obj, exWeightsBefore: Obj, exWeightsAfter: Obj) -> JSON {
+    let raised = exWeightsAfter.filter { exWeightsBefore[$0.key] != $0.value }
+    return .object(["kind": .string("finished"), "workout": .object(workout), "exWeights": .object(raised)])
+  }
+
+  /// The operations played onto a document: a workout added unless it is there already, a weight raised only where
+  /// it beats what the document has (the web may have gone further meanwhile). Playing one twice changes nothing.
+  public static func replay(_ ops: [JSON], onto doc: Obj) -> Obj {
+    var out = doc
+    for op in ops where op["kind"] == .string("finished") {
+      guard let w = op["workout"]?.object else { continue }
+      var workouts = JS.arrayOf(out["workouts"])
+      if !workouts.contains(where: { $0["id"] == w["id"] }) { workouts.append(.object(w)) }
+      out["workouts"] = .array(workouts)
+      var exW = JS.objectOf(out["exWeights"])
+      for (id, v) in JS.objectOf(op["exWeights"]) {
+        let cur = JS.or0(exW[id]?["w"])   // JS.number(nil) is NaN, like Number(undefined)
+        if cur == 0 || Exercises.beatsWeight(.string(id), JS.number(v["w"]), cur) { exW[id] = v }
+      }
+      out["exWeights"] = .object(exW)
+    }
+    return out
+  }
+
+  /// What goes to the server: everything but the session running on this phone (the server drops it anyway).
+  public static func forPush(_ doc: Obj) -> Obj { var d = doc; d["active"] = nil; return d }
+
+  /// The server's document as this phone's, with the session that is running here kept.
+  public static func adopt(server: Obj, local: Obj) -> Obj { var d = server; d["active"] = local["active"]; return d }
+
+  public struct Outcome: Sendable { public let doc: Obj; public let changed: Bool; public let sent: Int }
+
+  /// One sync. With nothing to send: ask the revision, and read the document only when it moved. With operations:
+  /// read, play them on, write over that revision; on a conflict, again on the copy the 409 carried (three tries).
+  /// `sent` is how many of `ops` are now on the server (all or none); the caller drops that many from its log.
+  public static func run(_ link: ServerLink, local: Obj, ops: [JSON]) async throws -> Outcome {
+    if ops.isEmpty {
+      let (rev, wid) = try await link.rev()
+      if rev == JS.number(local["_rev"]) && (wid == nil || local["_wid"] == nil || .string(wid!) == local["_wid"]) {
+        return Outcome(doc: local, changed: false, sent: 0)
+      }
+      return Outcome(doc: adopt(server: try await link.pull(), local: local), changed: true, sent: 0)
+    }
+    var base = try await link.pull()
+    for _ in 0..<3 {
+      let state = forPush(replay(ops, onto: base))
+      switch try await link.push(state, baseRev: JS.or0(base["_rev"]), baseWid: base["_wid"]?.string) {  // an empty profile is revision 0
+      case .saved(let rev, let wid):
+        var d = state
+        d["_rev"] = .num(rev)
+        d["_wid"] = wid.map(JSON.string) ?? .null
+        return Outcome(doc: adopt(server: d, local: local), changed: true, sent: ops.count)
+      case .conflict(let newer):
+        base = newer
+      }
+    }
+    throw ServerLink.Failure.conflicting
+  }
+}
+
+/// The myGym server's API as the phone uses it (api/server.js), signed in with the token pairing gave
+/// (`Authorization: Bearer`, the paired-phone session of docs/MOBILE.md).
+public struct ServerLink: Sendable {
+  public enum Failure: Error, Equatable { case badCode, unauthorized, server(Int), badReply, conflicting }
+  public enum Pushed: Sendable { case saved(rev: Double, wid: String?), conflict(Obj) }
+
+  public let base: URL
+  public let token: String?
+  let session: URLSession
+
+  public init(base: URL, token: String?, session: URLSession = .shared) {
+    self.base = base; self.token = token; self.session = session
+  }
+
+  /// The address as typed: `https://` when it names no scheme (docs/MOBILE.md), no trailing slash.
+  public static func url(from address: String) -> URL? {
+    var s = address.trimmingCharacters(in: .whitespacesAndNewlines)
+    while s.hasSuffix("/") { s.removeLast() }
+    guard !s.isEmpty else { return nil }
+    if !s.contains("://") { s = "https://" + s }
+    guard let u = URL(string: s), u.host != nil else { return nil }
+    return u
+  }
+
+  /// Pairing: the one-time code from the web's Settings → "Pair the mobile app" for a token (POST /api/pair/redeem).
+  public static func redeem(base: URL, code: String, session: URLSession = .shared) async throws -> (token: String, name: String) {
+    let link = ServerLink(base: base, token: nil, session: session)
+    let (status, reply) = try await link.call("POST", "/api/pair/redeem", body: .object(["code": .string(code.trimmingCharacters(in: .whitespaces).uppercased())]))
+    if status == 400 { throw Failure.badCode }
+    guard status == 200, let token = reply["token"]?.string else { throw Failure.server(status) }
+    return (token, JS.string(reply["user"]?["name"]))
+  }
+
+  /// Who the token belongs to; a new token when the old one is past half its life (GET /api/me), else nil.
+  public func me() async throws -> String? {
+    let (_, reply) = try await ok("GET", "/api/me")
+    return reply["token"]?.string
+  }
+
+  public func rev() async throws -> (rev: Double, wid: String?) {
+    let (_, reply) = try await ok("GET", "/api/data/rev")
+    return (JS.number(reply["rev"]), reply["wid"]?.string)
+  }
+
+  /// The whole document, with its `_rev` and `_wid`.
+  public func pull() async throws -> Obj {
+    let (_, reply) = try await ok("GET", "/api/data")
+    guard var state = reply["state"]?.object ?? (reply["state"] == .null ? [:] : nil) else { throw Failure.badReply }
+    if state["_rev"] == nil { state["_rev"] = reply["rev"] ?? .num(0) }
+    return state
+  }
+
+  /// A write over exactly this revision; a 409 carries the server's current document.
+  public func push(_ state: Obj, baseRev: Double, baseWid: String?) async throws -> Pushed {
+    var body: Obj = ["state": .object(state), "baseRev": .num(baseRev)]
+    if let baseWid { body["baseWid"] = .string(baseWid) }
+    let (status, reply) = try await call("PUT", "/api/data", body: .object(body))
+    if status == 409, let s = reply["state"]?.object { return .conflict(s) }
+    try check(status)
+    return .saved(rev: JS.number(reply["rev"]), wid: reply["wid"]?.string)
+  }
+
+  private func ok(_ method: String, _ path: String) async throws -> (Int, JSON) {
+    let r = try await call(method, path)
+    try check(r.0)
+    return r
+  }
+
+  private func check(_ status: Int) throws {
+    if status == 401 { throw Failure.unauthorized }
+    if !(200..<300).contains(status) { throw Failure.server(status) }
+  }
+
+  func call(_ method: String, _ path: String, body: JSON? = nil) async throws -> (Int, JSON) {
+    var r = URLRequest(url: base.appendingPathComponent(path))
+    r.httpMethod = method
+    r.timeoutInterval = 30
+    if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    if let body { r.httpBody = body.data(); r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+    let (data, resp) = try await session.data(for: r)
+    let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+    return (status, (try? JSON(data: data)) ?? .null)
+  }
+}
+
+/// The operations not yet on the server (`Sync`), in a file beside the document, written whole each time.
+public struct OpLog: Sendable {
+  public let url: URL
+  public init(url: URL) { self.url = url }
+
+  public func load() -> [JSON] { (try? Data(contentsOf: url)).flatMap { try? JSON(data: $0) }?.array ?? [] }
+
+  public func save(_ ops: [JSON]) throws {
+    try JSON.array(ops).data().write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+}

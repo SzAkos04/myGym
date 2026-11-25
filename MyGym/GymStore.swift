@@ -17,9 +17,19 @@ final class GymStore {
   var rest: Rest?
   /// What the last finish found, for the summary sheet.
   var summary: Live.Finished?
+  /// Whether a ticked set starts the rest timer. Off until switched on (the workout's ⋯ menu); a setting of this
+  /// phone, not of the profile, so it stays out of the document the web app shares. Demo mode keeps it in memory.
+  var autoRest: Bool {
+    didSet {
+      if !autoRest { rest = nil }
+      if !demo { UserDefaults.standard.set(autoRest, forKey: Self.autoRestKey) }
+    }
+  }
+  static let autoRestKey = "autoRest"
 
   init(launch: Launch) {
     demo = launch.demo
+    autoRest = !launch.demo && UserDefaults.standard.bool(forKey: Self.autoRestKey)
     let demoDoc = { Bundle.main.url(forResource: "demo-state", withExtension: "json").flatMap { try? GymDocument(data: Data(contentsOf: $0)) } ?? GymDocument() }
     if demo {
       doc = demoDoc()
@@ -99,8 +109,10 @@ final class GymStore {
     let t = Live.toggle(a, idx, i, side: side, now: Date().timeIntervalSince1970 * 1000)
     setActive(t.active)
     guard t.checked else { return }
-    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    if t.workoutDone { rest = nil; return }
+    // A tap for a set; the "success" buzz when an exercise (or the whole session) is complete.
+    if t.exerciseDone || t.workoutDone { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+    else { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    if t.workoutDone || !autoRest { rest = nil; return }
     let entries = JS.arrayOf(t.active["entries"])
     let units = History.supersetUnits(entries)
     let unit = units.first { $0.contains(idx) } ?? [idx]
@@ -118,9 +130,20 @@ final class GymStore {
   func skipRest() { rest = nil }
   func addRest(_ sec: Double) { if let r = rest { rest = Rest(ends: r.ends.addingTimeInterval(sec), total: r.total + sec) } }
 
+  /// What to do with the sets still open when the session is saved.
+  enum FinishMode { case asIs, tickAll, dropUnfinished }
+
   /// Finish and save: records, the workout appended, the confirmed weights raised, the session closed.
-  func finish() {
-    guard let f = Live.finish(doc.raw, now: Date().timeIntervalSince1970 * 1000) else { return }
+  func finish(_ mode: FinishMode = .asIs) {
+    var raw = doc.raw
+    if let a = active {
+      switch mode {
+      case .asIs: break
+      case .tickAll: raw["active"] = .object(Live.markAllSetsDone(a))
+      case .dropUnfinished: raw["active"] = .object(Live.dropUnfinished(a))
+      }
+    }
+    guard let f = Live.finish(raw, now: Date().timeIntervalSince1970 * 1000) else { return }
     commit(f.state)
     rest = nil
     summary = f

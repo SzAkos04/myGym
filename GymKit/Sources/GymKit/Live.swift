@@ -180,4 +180,40 @@ public enum Live {
     out["active"] = .null
     return Finished(state: out, workout: w, prs: prs, e1prs: e1prs)
   }
+
+  /// Every set ticked, both sides of a per-side row, each exercise with the top weight its last tick would have
+  /// stamped: lib/backfill.js markAllSetsDone ("Tick all and save").
+  public static func markAllSetsDone(_ A: Obj) -> Obj {
+    var a = A
+    a["entries"] = .array(entries(A).map { e in
+      var next = JS.objectOf(e)
+      next["sets"] = .array(JS.arrayOf(e["sets"]).map { s -> JSON in
+        var o = JS.objectOf(s)
+        if WorkoutModel.isSideSet(s) {
+          var sides = JS.objectOf(o["sides"])
+          for k in ["L", "R"] { var x = JS.objectOf(sides[k]); x["done"] = .bool(true); sides[k] = .object(x) }
+          o["sides"] = .object(sides)
+          return .object(WorkoutModel.syncSideAggregate(.object(o)))
+        }
+        o["done"] = .bool(true)
+        return .object(o)
+      })
+      let top = History.bestWeightForEntry(.object(next))
+      next["topW"] = top != 0 && !top.isNaN ? .num(top) : .null
+      return .object(next)
+    })
+    return a
+  }
+
+  /// The sets nobody started left out ("Discard unfinished and save"); a per-side row with one side done stays.
+  /// An exercise left with none is dropped by `finish` (buildCompletedWorkout keeps only exercises with work).
+  public static func dropUnfinished(_ A: Obj) -> Obj {
+    var a = A
+    a["entries"] = .array(entries(A).map { e in
+      var o = JS.objectOf(e)
+      o["sets"] = .array(JS.arrayOf(e["sets"]).filter(WorkoutModel.hasCompletedWork))
+      return .object(o)
+    })
+    return a
+  }
 }

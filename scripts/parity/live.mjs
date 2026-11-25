@@ -4,7 +4,7 @@
 // imported) and run with the web's own lib functions on sessions built by buildCombinedEntries.
 import { rng, some, U, run, write, lib, IDS } from './lib.mjs'
 const H = await lib('history.js'), WM = await lib('workout-model.js'), SM = await lib('session-merge.js'), SF = await lib('supersetFlow.js')
-const FW = await lib('finish-workout.js'), OR = await lib('onerm.js'), X = await lib('exercises.js'), D = await lib('dumbbells.js'), P = await lib('progression.js')
+const BF = await lib('backfill.js'), FW = await lib('finish-workout.js'), OR = await lib('onerm.js'), X = await lib('exercises.js'), D = await lib('dumbbells.js'), P = await lib('progression.js')
 const r = rng(65)
 const times = (n, f) => Array.from({ length: n }, f)
 const N = 40
@@ -106,4 +106,6 @@ write('live', {
   // tick everything, then finish: a whole session end to end
   finishAll: run((S, now) => { let A = S.active; A.entries.forEach((e, idx) => e.sets.forEach((s, i) => { if (!s.done) A = toggle(A, idx, i, undefined, now - 60000 * (i + 1)).active })); return finish({ ...S, active: A }, now) }, times(N * 2, () => [state(), 1770007200000])),
   finishAsIs: run(finish, times(N * 2, () => [state(), r.pick([1770003600000, 1770090000000])])),
+  // "Tick all and save" (lib/backfill.js markAllSetsDone, which the web offers when logging a past session)
+  markAllSetsDone: run(S => BF.markAllSetsDone(S.active.entries), times(N * 2, () => [state()])),
 })
