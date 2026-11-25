@@ -7,4 +7,4 @@ cd "$(dirname "$0")/.."
 . scripts/it-server.sh
 trap it_server_stop EXIT
 it_server_start
-cd GymKit && MYGYM_IT_CODE=$(it_pair_code) swift test --filter SyncLiveServerTests
+cd GymKit && swift test --filter SyncLiveServerTests

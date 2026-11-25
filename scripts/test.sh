@@ -15,7 +15,7 @@ mkdir -p build
 trap it_server_stop EXIT
 if it_server_start; then
   echo "== sync tests against the real API"
-  (cd GymKit && MYGYM_IT_CODE=$(it_pair_code) swift test --quiet --filter SyncLiveServerTests) || { echo "SYNC TESTS FAILED"; exit 1; }
+  (cd GymKit && swift test --quiet --filter SyncLiveServerTests) || { echo "SYNC TESTS FAILED"; exit 1; }
   export TEST_RUNNER_MYGYM_IT_URL=$MYGYM_IT_URL TEST_RUNNER_MYGYM_IT_COOKIE=$MYGYM_IT_COOKIE
 fi
 SIM=${SIM:-iPhone 11 Pro Max test}

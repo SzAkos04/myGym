@@ -12,11 +12,65 @@ public enum Sync {
     return .object(["kind": .string("finished"), "workout": .object(workout), "exWeights": .object(raised)])
   }
 
+  // MARK: the edits the screens make
+
+  /// A top-level setting (restSec, startFrom, …); nil removes it.
+  public static func setOp(_ key: String, _ value: JSON?) -> JSON {
+    var o: Obj = ["kind": .string("set"), "key": .string(key)]; o["value"] = value; return .object(o)
+  }
+  /// One key of a map kept per key (week, dayPlan, exNotes, barWeights); nil removes it.
+  public static func setKeyOp(_ map: String, _ key: String, _ value: JSON?) -> JSON {
+    var o: Obj = ["kind": .string("setKey"), "map": .string(map), "key": .string(key)]; o["value"] = value; return .object(o)
+  }
+  /// An entry of a list, added or replacing the one with its key (api/sync-stamps.js DEL_LISTS: id, a workout's
+  /// id or day|start, a weigh-in's day).
+  public static func upsertOp(_ list: String, _ entry: JSON) -> JSON {
+    .object(["kind": .string("upsert"), "list": .string(list), "entry": entry])
+  }
+  public static func removeOp(_ list: String, _ key: String) -> JSON {
+    .object(["kind": .string("remove"), "list": .string(list), "key": .string(key)])
+  }
+  /// The key an entry of `list` is known by, as the server's removal records know it.
+  public static func entryKey(_ list: String, _ x: JSON?) -> String {
+    switch list {
+    case "workouts": return workoutKey(x)
+    case "bodyweight", "measurements": return JS.string(x["d"])
+    case "favEx": return JS.string(x)
+    default: return JS.string(x["id"])
+    }
+  }
+
   /// The operations played onto a document: a workout added unless it is there already, a weight raised only where
   /// it beats what the document has (the web may have gone further meanwhile). Playing one twice changes nothing.
   public static func replay(_ ops: [JSON], onto doc: Obj) -> Obj {
     var out = doc
-    for op in ops where op["kind"] == .string("finished") {
+    for op in ops {
+      switch op["kind"]?.string {
+      case "set":
+        out[JS.string(op["key"])] = JS.isNullish(op["value"]) ? nil : op["value"]
+        continue
+      case "setKey":
+        let map = JS.string(op["map"])
+        var m = JS.objectOf(out[map])
+        m[JS.string(op["key"])] = JS.isNullish(op["value"]) ? nil : op["value"]
+        out[map] = .object(m)
+        continue
+      case "upsert":
+        let list = JS.string(op["list"])
+        guard let entry = op["entry"] else { continue }
+        let key = entryKey(list, entry)
+        var xs = JS.arrayOf(out[list])
+        if let i = xs.firstIndex(where: { entryKey(list, $0) == key }) { xs[i] = entry } else { xs.append(entry) }
+        out[list] = .array(xs)
+        continue
+      case "remove":
+        let list = JS.string(op["list"]), key = JS.string(op["key"])
+        guard let xs = out[list]?.array else { continue }
+        out[list] = .array(xs.filter { entryKey(list, $0) != key })
+        continue
+      case "finished": break
+      default: continue
+      }
       guard let w = op["workout"]?.object else { continue }
       var workouts = JS.arrayOf(out["workouts"])
       let key = workoutKey(.object(w))

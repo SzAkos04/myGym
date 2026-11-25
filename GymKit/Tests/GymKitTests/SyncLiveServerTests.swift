@@ -20,6 +20,14 @@ struct SyncLiveServerTests {
     #expect((resp as? HTTPURLResponse)?.statusCode == 200, "\(method): \(String(data: data, encoding: .utf8) ?? "")")
     return try JSON(data: data)
   }
+  /// A pairing code from the web's Settings (one pending per profile, so each test asks when it needs it).
+  func pairCode() async throws -> String {
+    var r = URLRequest(url: base.appendingPathComponent("/api/pair/create"))
+    r.httpMethod = "POST"
+    r.setValue(env["MYGYM_IT_COOKIE"], forHTTPHeaderField: "Cookie")
+    let (data, _) = try await URLSession.shared.data(for: r)
+    return try #require(try JSON(data: data)["code"]?.string)
+  }
   func webEdit(_ change: (inout Obj) -> Void) async throws {
     let got = try await web("GET")
     var s = JS.objectOf(got["state"])
@@ -41,7 +49,7 @@ struct SyncLiveServerTests {
     }
 
     // Pairing, then the phone's first read.
-    let paired = try await ServerLink.redeem(base: base, code: env["MYGYM_IT_CODE"] ?? "")
+    let paired = try await ServerLink.redeem(base: base, code: try await pairCode())
     let link = ServerLink(base: base, token: paired.token)
     #expect(try await link.me() == nil, "a fresh token is not renewed")
     var phone = try await Sync.run(link, local: [:], ops: []).doc
@@ -78,5 +86,35 @@ struct SyncLiveServerTests {
     let fresh = try await Sync.run(link, local: [:], ops: []).doc
     let again = try await Sync.run(link, local: fresh, ops: [])
     #expect(!again.changed)
+  }
+
+  /// The screens' edits, played over the server's copy: the server records a removal (`deleted`) and stamps an edited
+  /// routine and a changed setting, so the web's merge on another device will not bring the old ones back.
+  @Test func editsFromThePhoneAreRecordedLikeTheWebsOwn() async throws {
+    try await webEdit { s in
+      s["routines"] = .array([.object(["id": .string("e1"), "name": .string("Keep"), "ex": .array([])]),
+                              .object(["id": .string("e2"), "name": .string("Old name"), "ex": .array([])])])
+      s["workouts"] = .array([.object(["id": .string("wx"), "d": .string("2026-11-01"), "name": .string("Gone"), "entries": .array([])])])
+      s["restSec"] = .num(90)
+    }
+    let paired = try await ServerLink.redeem(base: base, code: try await pairCode())
+    let link = ServerLink(base: base, token: paired.token)
+    let phone = try await Sync.run(link, local: [:], ops: []).doc
+    let ops = [Sync.removeOp("workouts", "wx"),
+               Sync.upsertOp("routines", .object(["id": .string("e2"), "name": .string("New name"), "ex": .array([])])),
+               Sync.setOp("restSec", .num(150)),
+               Sync.upsertOp("bodyweight", .object(["d": .string("2026-11-25"), "w": .num(80.5)]))]
+    let out = try await Sync.run(link, local: phone, ops: ops)
+    #expect(out.sent == ops.count)
+    let server = JS.objectOf(try await web("GET")["state"])
+    #expect(JS.arrayOf(server["workouts"]).isEmpty)
+    #expect(JS.number(server["deleted"]?["workouts"]?["wx"]) > 0, "the removal is on record: \(String(describing: server["deleted"]))")
+    let e2 = JS.arrayOf(server["routines"]).first { $0["id"] == .string("e2") }
+    #expect(e2?["name"] == .string("New name"))
+    #expect(JS.number(e2?["_ts"]) > 0, "the edited routine is stamped")
+    #expect(JS.arrayOf(server["routines"]).count == 2)
+    #expect(server["restSec"] == .num(150))
+    #expect(JS.number(server["edited"]?["restSec"]) > 0, "the setting change is stamped: \(String(describing: server["edited"]))")
+    #expect(JS.arrayOf(server["bodyweight"]).count == 1)
   }
 }

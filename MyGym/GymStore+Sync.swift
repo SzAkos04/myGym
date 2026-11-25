@@ -26,6 +26,18 @@ extension GymStore {
     return ServerLink(base: base, token: token)
   }
 
+  /// Every edit the screens make: played onto the document here at once, and (paired) queued for the server, which
+  /// gets it played onto its own copy (GymKit Sync). Unpaired, it stays on this phone.
+  func apply(_ ops: [JSON]) {
+    guard !ops.isEmpty else { return }
+    let next = Sync.replay(ops, onto: doc.raw)
+    commit(next)
+    Catalog.shared.registerCustom(next["customEx"])
+    guard connection != nil, !demo else { return }
+    for op in ops { queue(op) }
+    Task { await syncNow() }
+  }
+
   func queue(_ op: JSON) {
     guard let log = opLog else { return }
     let ops = log.load() + [op]
