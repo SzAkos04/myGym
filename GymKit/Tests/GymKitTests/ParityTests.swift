@@ -419,4 +419,12 @@ func undef(_ v: JSON?) -> JSON? { v }
       "markAllSetsDone": { c in Live.markAllSetsDone(A(c))["entries"] ?? .null },
     ])
   }
+
+  @Test func labels() throws {
+    try Parity.check("labels", [
+      "setLabel": { c in JSON(Labels.setLabel(c.arg(0), c.arg(1), c.arg(2), speedUnit: c.arg(3)?.string)) },
+      "fmtNum": { c in JSON(Labels.num(c.arg(0))) },
+      "fmtSpeed": { c in JSON(Labels.fmtSpeed(c.arg(0), c.arg(1)?.string)) },
+    ])
+  }
 }
