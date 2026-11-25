@@ -427,4 +427,44 @@ func undef(_ v: JSON?) -> JSON? { v }
       "fmtSpeed": { c in JSON(Labels.fmtSpeed(c.arg(0), c.arg(1)?.string)) },
     ])
   }
+
+  @Test func rotation() throws {
+    typealias R = Rotation
+    func S(_ c: ParityCase) -> Obj { c.obj(0) }
+    func mut(_ out: (Obj, Bool)) -> JSON { .object(["s": .object(out.0), "ret": .bool(out.1)]) }
+    func mut(_ out: Obj) -> JSON { .object(["s": .object(out), "ret": .null]) }
+    func view(_ v: R.View?) -> JSON {
+      guard let v else { return .null }
+      return .object(["label": .string(v.label), "remaining": .array(v.remaining), "complete": .bool(v.complete), "startsOn": .string(v.startsOn), "waiting": .bool(v.waiting),
+                      "items": .array(v.items.map { i in var o: Obj = ["id": i.id, "name": .string(i.name), "state": .string(i.state)]; o["on"] = i.on.map(JSON.string); return .object(o) })])
+    }
+    let n = { (c: ParityCase, i: Int) in JS.number(c.arg(i)) }
+    try Parity.check("rotation", [
+      "queueOf": { c in R.queueOf(c.arg(0)).map(JSON.object) ?? .null },
+      "queueDone": { c in .array(R.queueDone(c.arg(0))) },
+      "queueRemaining": { c in .array(R.queueRemaining(c.arg(0))) },
+      "queueNext": { c in R.queueNext(c.arg(0), c.str(1), c.str(2)) ?? .null },
+      "queueLiveOn": { c in .bool(R.queueLiveOn(c.arg(0), c.str(1), c.str(2))) },
+      "pinState": { c in R.pinState(c.arg(0), c.arg(1)).map(JSON.string) ?? .null },
+      "queueView": { c in view(R.queueView(c.arg(0), c.str(1))) },
+      "viewCompleted": { c in view(R.queueView(c.arg(0), c.str(1))) },
+      "weekTally": { c in let t = R.weekTally(c.arg(0), c.str(1)); return .object(["done": .num(Double(t.done)), "planned": .num(Double(t.planned))]) },
+      "scheduleModeOf": { c in .string(R.scheduleModeOf(c.arg(0))) },
+      "queueRecovery": { c in .bool(R.queueRecovery(c.arg(0))) },
+      "rotationIds": { c in .array(R.rotationIds(c.arg(0))) },
+      "effectiveRoutineIds": { c in .array(R.effectiveRoutineIds(c.arg(0), c.str(1), today: c.str(2))) },
+      "effectiveCompleted": { c in .array(R.effectiveRoutineIds(c.arg(0), c.str(1), today: c.str(2))) },
+      "startPass": { c in mut(R.startPass(S(c), today: c.str(1), now: n(c, 2))) },
+      "saveRotation": { c in mut(R.saveRotation(S(c), ids: c.arg(1)?.array ?? [], label: c.arg(2) ?? .string(""), today: c.str(3), now: n(c, 4), newId: "<uid>")) },
+      "saveCompleted": { c in mut(R.saveRotation(S(c), ids: c.arg(1)?.array ?? [], label: c.arg(2) ?? .string(""), today: c.str(3), now: n(c, 4), newId: "<uid>")) },
+      "stopPass": { c in mut(R.stopPass(S(c), today: c.str(1))) },
+      "chooseRotation": { c in mut(R.chooseRotation(S(c), today: c.str(1), now: n(c, 2))) },
+      "chooseFixedWeek": { c in mut(R.chooseFixedWeek(S(c), today: c.str(1))) },
+      "startNewPass": { c in mut(R.startNewPass(S(c), today: c.str(1), now: n(c, 2))) },
+      "refillAfter": { c in mut(R.refillAfter(S(c), c.arg(1) ?? .null, today: c.str(2), now: n(c, 3))) },
+      "refillCompleted": { c in mut(R.refillAfter(S(c), c.arg(1) ?? .null, today: c.str(2), now: n(c, 3))) },
+      "refillIfComplete": { c in mut(R.refillIfComplete(S(c), today: c.str(1), now: n(c, 2))) },
+      "refillIfCompleted": { c in mut(R.refillIfComplete(S(c), today: c.str(1), now: n(c, 2))) },
+    ])
+  }
 }
