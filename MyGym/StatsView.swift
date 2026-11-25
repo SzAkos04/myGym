@@ -110,7 +110,7 @@ private struct WeighInSheet: View {
     NavigationStack {
       Form {
         Section {
-          NumberField(value: w, unit: store.doc.unit, step: 0.1, id: "weighin") { w = $0 ?? .nan }
+          NumberField(value: w, unit: store.doc.unit, step: 0.1, id: "weighin", live: true) { w = $0 ?? .nan }
             .frame(maxWidth: .infinity)
         } footer: { Text("Today, \(StatsView.day(Dates.todayISO())).") }
       }

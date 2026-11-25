@@ -131,7 +131,10 @@ struct ExerciseDetail: View {
             }
             .chartYScale(domain: .automatic(includesZero: false))
             .frame(height: 180)
+            // One element, not one per point: each point was a target a few points wide (the hit-region audit).
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("Estimated one-rep max over time")
+            .accessibilityValue("from \(Labels.num(.num(points.first?.1 ?? 0))) to \(Labels.num(.num(points.last?.1 ?? 0))) \(unit)")
           }
         }
         Section("History") {

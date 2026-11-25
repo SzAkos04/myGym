@@ -6,6 +6,8 @@ struct PlanView: View {
   @State private var day: Int?
   @State private var newRoutine: String?
   @State private var deleting: JSON?
+  /// A routine just created opens in the editor, wherever the list put it.
+  @State private var opened: String?
 
   static let dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
@@ -39,18 +41,25 @@ struct PlanView: View {
           .accessibilityIdentifier("routine-\(JS.string(r["id"]))")
           .swipeActions { Button("Delete", role: .destructive) { deleting = r["id"] } }
         }
-        Button { newRoutine = "" } label: { Label("New routine", systemImage: "plus").frame(minHeight: 44) }
-          .accessibilityIdentifier("new-routine")
       } header: { Text("Routines") }
+    }
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button { newRoutine = "" } label: { Image(systemName: "plus").frame(minWidth: 44, minHeight: 44) }
+          .accessibilityLabel("New routine").accessibilityIdentifier("new-routine")
+      }
     }
     .accessibilityIdentifier("screen.plan")
     .navigationTitle("Plan")
     .sheet(item: Binding(get: { day.map(DayItem.init) }, set: { day = $0?.wd })) { item in DaySheet(wd: item.wd) }
+    .navigationDestination(item: $opened) { RoutineEditor(id: $0) }
     .alert("New routine", isPresented: Binding(get: { newRoutine != nil }, set: { if !$0 { newRoutine = nil } })) {
       TextField("Name", text: Binding(get: { newRoutine ?? "" }, set: { newRoutine = $0 })).accessibilityIdentifier("new-routine-name")
       Button("Create") {
         let name = (newRoutine ?? "").trimmingCharacters(in: .whitespaces)
-        store.apply([Sync.upsertOp("routines", .object(["id": .string(Plan.uid()), "name": .string(name.isEmpty ? "Routine" : name), "ex": .array([])]))])
+        let id = Plan.uid()
+        store.apply([Sync.upsertOp("routines", .object(["id": .string(id), "name": .string(name.isEmpty ? "Routine" : name), "ex": .array([])]))])
+        opened = id
       }
       Button("Cancel", role: .cancel) {}
     }
@@ -280,7 +289,7 @@ struct ExerciseConfigSheet: View {
     HStack {
       Text(label)
       Spacer()
-      NumberField(value: JS.isNullish(cfg[key]) ? (min > 0 ? min : 0) : JS.number(cfg[key]), unit: label, step: step, id: "cfg-\(key)") { v in
+      NumberField(value: JS.isNullish(cfg[key]) ? (min > 0 ? min : 0) : JS.number(cfg[key]), unit: label, step: step, id: "cfg-\(key)", live: true) { v in
         let x = Swift.max(min, v ?? min)
         cfg[key] = (x == 0 && min == 0 && key != "weight") ? nil : .num(x)
       }

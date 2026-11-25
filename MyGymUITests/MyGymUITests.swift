@@ -234,6 +234,149 @@ final class MyGymUITests: XCTestCase {
     XCTAssertEqual(((try web.state["workouts"] as? [Any]) ?? []).count, 0, "nothing was uploaded")
   }
 
+  // MARK: the other screens
+
+  /// Exercises: a search finds the bench press, its page shows your best and your sessions.
+  func testExercisesSearchAndAnExercisesPage() {
+    tab("Exercises")
+    XCTAssertTrue(shows(el("screen.exercises")))
+    let search = app.searchFields.firstMatch
+    XCTAssertTrue(shows(search))
+    search.tap()
+    search.typeText("barbell bench")
+    let bench = el("exercise-0025")
+    XCTAssertTrue(shows(bench))
+    bench.tap()
+    XCTAssertTrue(shows(el("exercise-detail")))
+    XCTAssertTrue(shows(app.staticTexts["Your best"]))
+    XCTAssertTrue(app.staticTexts["Estimated 1RM"].exists)
+  }
+
+  /// History: a workout's page, and deleting it takes it out of the count.
+  func testHistoryAWorkoutsPageAndDeletingIt() {
+    tab("Stats")
+    let open = el("open-history")
+    XCTAssertTrue(shows(open))
+    let before = Int(open.label.firstMatch(of: /(\d+) workouts/)?.1 ?? "") ?? 0
+    XCTAssertGreaterThan(before, 0)
+    open.tap()
+    let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workout-'")).firstMatch
+    XCTAssertTrue(shows(first))
+    first.tap()
+    XCTAssertTrue(shows(el("delete-workout")))
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '×'")).count > 0, "its sets, as the web writes them")
+    el("delete-workout").tap()
+    app.alerts.buttons["Delete"].tap()
+    XCTAssertTrue(shows(el("screen.history")))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(shows(el("open-history")))
+    XCTAssertTrue(el("open-history").label.contains("\(before - 1) workouts"), el("open-history").label)
+  }
+
+  /// A weigh-in: typed, saved, and the latest shows it.
+  func testAWeighIn() {
+    tab("Stats")
+    el("log-weighin").tap()
+    let field = app.textFields["weighin"]
+    XCTAssertTrue(shows(field))
+    field.tap()
+    field.press(forDuration: 1.0)
+    if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
+    field.typeText("79.4")
+    let typed = field.value as? String ?? "?"
+    el("weighin-save").tap()           // straight from the field: no return, no tap elsewhere first
+    XCTAssertTrue(shows(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '79.4 kg'")).firstMatch),
+                  "DIAG typed \(typed); kg texts: \(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'kg'")).allElementsBoundByIndex.map(\.label))")
+  }
+
+  /// Plan: a routine put on a rest day, a new routine with an exercise from the catalogue, its sets changed.
+  func testPlanTheWeekAndANewRoutine() {
+    tab("Plan")
+    XCTAssertTrue(shows(el("screen.plan")))
+    let tuesday = el("day-2")
+    XCTAssertTrue(tuesday.label.contains("Rest"), tuesday.label)
+    tuesday.tap()
+    let routine = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'day-routine-'")).firstMatch
+    XCTAssertTrue(shows(routine))
+    let name = routine.label
+    routine.tap()
+    el("day-done").tap()
+    XCTAssertFalse(el("day-2").label.contains("Rest"), "Tuesday holds \(name) now: \(el("day-2").label)")
+
+    el("new-routine").tap()
+    app.alerts.textFields.firstMatch.typeText("Arms")
+    app.alerts.buttons["Create"].tap()
+    XCTAssertTrue(shows(el("routine-editor")), "a new routine opens in the editor")
+    XCTAssertEqual(app.textFields["routine-name"].value as? String, "Arms")
+    el("add-exercise").tap()
+    let search = app.searchFields.firstMatch
+    XCTAssertTrue(shows(search))
+    search.tap()
+    search.typeText("barbell curl")
+    let curl = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pick-'")).firstMatch
+    XCTAssertTrue(shows(curl))
+    curl.tap()
+    XCTAssertTrue(shows(el("routine-ex-0")))
+    el("routine-ex-0").tap()
+    XCTAssertTrue(shows(el("cfg-sets-plus")))
+    el("cfg-sets-plus").tap()
+    el("config-done").tap()
+    XCTAssertTrue(el("routine-ex-0").label.contains("4 ×"), el("routine-ex-0").label)
+    el("routine-save").tap()
+    app.navigationBars.buttons.firstMatch.tap()
+    let arms = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'routine-' AND label CONTAINS 'Arms'")).firstMatch
+    for _ in 0..<6 where !arms.exists { app.swipeUp() }
+    XCTAssertTrue(shows(arms))
+    XCTAssertTrue(arms.label.contains("1 exercises"), arms.label)
+  }
+
+  /// Settings: the default rest, stepped, stays.
+  func testSettingsTheDefaultRest() {
+    el("home-menu").tap()
+    el("menu-settings").tap()
+    let rest = app.textFields["rest-default"]
+    XCTAssertTrue(shows(rest))
+    let before = Double(rest.value as? String ?? "") ?? 0
+    el("rest-default-plus").tap()
+    XCTAssertEqual(Double(app.textFields["rest-default"].value as? String ?? ""), before + 15)
+    el("settings-done").tap()
+    el("home-menu").tap()
+    el("menu-settings").tap()
+    XCTAssertEqual(Double(app.textFields["rest-default"].value as? String ?? ""), before + 15)
+  }
+
+  /// Every control on every screen and sheet can be hit with a thumb: Apple's 44 × 44 points (the hit-region audit).
+  func testEveryScreenHas44PointTargets() throws {
+    var found: [String] = []
+    func audit(_ screen: String) throws {
+      let tabBar = app.tabBars.firstMatch.frame.insetBy(dx: 0, dy: -40)
+      try app.performAccessibilityAudit(for: .hitRegion) { issue in
+        if issue.element.map({ $0.frame.intersects(tabBar) }) != true {
+          found.append("\(screen): \(issue.element?.label ?? "?") \(issue.element.map { "type \($0.elementType.rawValue) id '\($0.identifier)' \($0.frame)" } ?? "") – \(issue.compactDescription)")
+        }
+        return true
+      }
+    }
+    tab("Plan"); try audit("Plan")
+    el("day-1").tap(); XCTAssertTrue(shows(el("day-done"))); try audit("Plan day"); el("day-done").tap()
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'routine-'")).firstMatch.tap()
+    XCTAssertTrue(shows(el("routine-ex-0"))); try audit("Routine")
+    el("routine-ex-0").tap(); XCTAssertTrue(shows(el("config-done"))); try audit("Exercise settings")
+    app.buttons["Cancel"].firstMatch.tap()
+    tab("Stats"); try audit("Stats")
+    el("open-history").tap(); XCTAssertTrue(shows(el("screen.history"))); try audit("History")
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workout-'")).firstMatch.tap()
+    XCTAssertTrue(shows(el("delete-workout"))); try audit("Workout page")
+    tab("Exercises"); XCTAssertTrue(shows(el("screen.exercises"))); try audit("Exercises")
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'exercise-'")).firstMatch.tap()
+    // A long page flashes iOS's own scroll bar as it opens: a grab handle 30 points wide, not a control of this app.
+    // The audit runs once it has faded.
+    XCTAssertTrue(shows(el("exercise-detail"))); Thread.sleep(forTimeInterval: 2); try audit("Exercise page")
+    tab("Home"); el("home-menu").tap(); el("menu-settings").tap()
+    XCTAssertTrue(shows(el("settings-done"))); try audit("Settings")
+    XCTAssertEqual(found, [], found.joined(separator: "\n"))
+  }
+
   /// Adding and removing sets, a warm-up, and typing a weight: the screen follows every edit.
   func testEditingTheSetsOfAnExercise() {
     startButton.tap()

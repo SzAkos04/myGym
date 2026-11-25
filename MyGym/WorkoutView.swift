@@ -269,6 +269,9 @@ struct NumberField: View {
   let unit: String
   let step: Double
   let id: String
+  /// Commit each valid number as it is typed, not only when the field is left: in a sheet, Save or Done closes it
+  /// before the field loses focus, and the number typed last was lost.
+  var live = false
   let commit: (Double?) -> Void
   @State private var text = ""
   @FocusState private var focused: Bool
@@ -282,6 +285,7 @@ struct NumberField: View {
         .frame(minWidth: 40).focused($focused)
         .accessibilityIdentifier(id)
         .onChange(of: focused) { _, now in if !now { save() } }
+        .onChange(of: text) { _, t in if live, focused, let v = Self.parse(t), v != value { commit(v) } }
         .onSubmit(save)
       Button { commit(Progression.addStep(.num(value.isNaN ? 0 : value), step, step)) } label: { Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle()) }
         .accessibilityLabel("More \(unit)").accessibilityIdentifier("\(id)-plus")
@@ -293,10 +297,14 @@ struct NumberField: View {
   }
 
   private var shown: String { value.isNaN ? "" : Today.num(value, decimals: 2) }
-  private func save() {
+  static func parse(_ text: String) -> Double? {
     let t = text.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
-    if t.isEmpty { commit(nil); return }
-    if let v = Double(t), v.isFinite, v >= 0, v != value { commit(v) } else { text = shown }
+    guard let v = Double(t), v.isFinite, v >= 0 else { return nil }
+    return v
+  }
+  private func save() {
+    if text.trimmingCharacters(in: .whitespaces).isEmpty { commit(nil); return }
+    if let v = Self.parse(text) { if v != value { commit(v) } } else { text = shown }
   }
 }
 
