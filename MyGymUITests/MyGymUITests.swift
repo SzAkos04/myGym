@@ -109,6 +109,36 @@ final class MyGymUITests: XCTestCase {
     XCTAssertFalse(el("load-demo").exists)
   }
 
+  /// 12. A profile with a past and no routines: the start card (whose demo button would replace that past) is not offered.
+  func testAProfileWithHistoryAndNoRoutinesIsNotOfferedTheDemo() {
+    app.terminate()
+    app.launchEnvironment = ["MYGYM_DATA_DIR": freshDataDir(), "MYGYM_SEED": "history"]
+    app.launch()
+    XCTAssertTrue(shows(el("no-routines")))
+    XCTAssertFalse(el("load-demo").exists)
+    XCTAssertFalse(el("import-backup").exists)
+    tab("Stats")
+    XCTAssertTrue(shows(el("open-history")))
+    XCTAssertFalse(el("open-history").label.hasSuffix(" 0 workouts"), "the history is still there: \(el("open-history").label)")
+  }
+
+  /// 13. Demo mode: the Sync screen has no pairing form at all.
+  func testDemoModeHasNoPairing() {
+    el("home-menu").tap()
+    el("menu-sync").tap()
+    XCTAssertTrue(shows(el("sync-demo")))
+    XCTAssertFalse(el("pair-connect").exists)
+    XCTAssertFalse(el("pair-address").exists)
+  }
+
+  /// 18. The month card counts training days and says days.
+  func testTheMonthCardSaysDays() {
+    let tally = el("month-tally")
+    app.swipeUp()
+    XCTAssertTrue(shows(tally))
+    XCTAssertNotNil(tally.label.range(of: #"^\d+ days?$"#, options: .regularExpression), tally.label)
+  }
+
   // MARK: sync with a real myGym API (scripts/test.sh starts one on a scratch folder; skipped without it)
 
   /// The web's side of the sync tests: the scratch server's profile, by its browser cookie.
@@ -232,6 +262,39 @@ final class MyGymUITests: XCTestCase {
     el("sync-done").tap()
     XCTAssertTrue(shows(el("start-r-only-server"), 5), "the server's profile")
     XCTAssertEqual(((try web.state["workouts"] as? [Any]) ?? []).count, 0, "nothing was uploaded")
+  }
+
+  /// 2. Killed while the first pairing's question is up: the phone's data is all there, nothing is paired, and the
+  /// question comes again with a new code; then "Upload them" uploads.
+  func testARestartBeforeTheFirstPairingIsAnsweredKeepsThePhonesData() throws {
+    let web = try XCTUnwrap(Web.fromEnv, "scripts/test.sh starts the server")
+    try web.edit { s in
+      s["routines"] = [["id": "r-only-server", "name": "Only On Server", "ex": [[String: Any]]()]]
+      s["workouts"] = [[String: Any]]()
+    }
+    let dir = freshDataDir()
+    app.terminate()
+    app.launchEnvironment = ["MYGYM_DATA_DIR": dir, "MYGYM_SEED": "demo"]
+    app.launch()
+    el("home-menu").tap()
+    el("menu-sync").tap()
+    try connect(web)
+    XCTAssertTrue(shows(app.alerts.firstMatch, 10))
+    app.terminate()                                      // no answer
+    app.launch()
+    XCTAssertTrue(shows(startButton), "the phone's own routines are still there")
+    XCTAssertFalse(el("start-r-only-server").exists, "nothing of the server's was taken")
+    el("home-menu").tap()
+    XCTAssertTrue(shows(app.buttons["Connect to your server"]), "not paired")
+    el("menu-sync").tap()
+    try connect(web)
+    let alert = app.alerts.firstMatch
+    XCTAssertTrue(shows(alert, 10), "asked again")
+    alert.buttons["Upload them"].tap()
+    XCTAssertTrue(shows(el("sync-status"), 10))
+    var n = 0
+    for _ in 0..<40 { n = ((try web.state["workouts"] as? [Any]) ?? []).count; if n > 0 { break }; Thread.sleep(forTimeInterval: 0.25) }
+    XCTAssertGreaterThan(n, 0, "uploaded once asked")
   }
 
   // MARK: the other screens

@@ -1,6 +1,11 @@
 // Shared by the parity generators: a seeded random source (the same cases every run, so the goldens only
 // change when the web's code does), JS values that JSON can carry, and the writer.
 import { writeFileSync } from 'node:fs'
+
+// The zone the goldens are written in, whatever this machine's is: a calendar day depends on it (isoOf, weekKey),
+// and GymKit's ParityTests read the goldens in the same one (Dates.zone). Set before the web's modules load.
+export const ORACLE_TZ = 'Europe/Budapest'
+process.env.TZ = ORACLE_TZ
 import { homedir } from 'node:os'
 
 export const repo = process.env.MYGYM_REPO || `${homedir()}/Projects/myGym`

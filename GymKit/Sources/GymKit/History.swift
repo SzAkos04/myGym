@@ -799,7 +799,10 @@ public enum History {
 
 /// The calendar helpers of lib/format.js, in the phone's own time zone (as the web's run in the browser's).
 public enum Dates {
-  static var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = .current; return c }
+  /// The zone calendar days are read in: the phone's own. The parity tests pin the one their goldens were written in
+  /// (scripts/parity/lib.mjs), for this test's task only, so the oracle and the port read the same days anywhere.
+  @TaskLocal public static var zone: TimeZone?
+  static var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = zone ?? .current; return c }
 
   /// `new Date(iso + 'T12:00:00')`: noon local time; days past the month's end roll over, as in JavaScript.
   public static func noon(_ iso: String) -> Date? {
@@ -815,4 +818,7 @@ public enum Dates {
     return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
   }
   public static func todayISO() -> String { isoOf(Date()) }
+  /// format.js weekStartOf: Sunday (0) only when the profile says exactly that, Monday (1) otherwise, whatever is
+  /// stored there (an import or another client may carry anything, 1e30 included).
+  public static func weekStartOf(_ S: JSON?) -> Int { S["weekStart"] == .number(0) ? 0 : 1 }
 }

@@ -117,15 +117,15 @@ struct RoutineEditor: View {
   @Environment(GymStore.self) private var store
   @Environment(\.dismiss) private var dismiss
   let id: String
-  @State private var draft: Obj?
+  @State private var draft: RoutineDraft?
   @State private var editing: Int?
   @State private var adding = false
   @State private var confirmLeave = false
 
   var body: some View {
     let saved = store.routines.first { JS.string($0["id"]) == id }?.object
-    let d = draft ?? saved ?? [:]
-    let dirty = draft != nil && draft != saved
+    let d = draft?.draft ?? saved ?? [:]
+    let dirty = draft != nil && draft?.draft != saved
     List {
       Section("Name") {
         TextField("Name", text: Binding(get: { JS.string(d["name"]) }, set: { v in edit { $0["name"] = .string(v) } }))
@@ -156,7 +156,7 @@ struct RoutineEditor: View {
       if dirty {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { confirmLeave = true } }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { if let draft { store.apply([Sync.upsertOp("routines", .object(draft))]) }; draft = nil }
+          Button("Save") { if let draft { store.apply([draft.saveOp]) }; draft = nil }
             .fontWeight(.semibold).accessibilityIdentifier("routine-save")
         }
       } else {
@@ -189,8 +189,9 @@ struct RoutineEditor: View {
   }
 
   private func edit(_ change: (inout Obj) -> Void) {
-    var d = draft ?? store.routines.first { JS.string($0["id"]) == id }?.object ?? ["id": .string(id)]
-    change(&d)
+    // The routine as it is when editing begins is the base: Save sends only what changed from it.
+    var d = draft ?? RoutineDraft(base: store.routines.first { JS.string($0["id"]) == id }?.object, id: id)
+    change(&d.draft)
     draft = d
   }
 

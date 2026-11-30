@@ -20,18 +20,20 @@ struct StatsView: View {
       }
       Section("Last 12 weeks") {
         let total = weeks.reduce(0) { $0 + $1.workouts }
+        let vol = Stats.volumeScale(unit)
         HStack {
-          stat("\(total)", "workouts")
-          stat(Labels.num(.num(weeks.reduce(0) { $0 + $1.volume } / 1000)), "t volume")
+          stat("\(total)", total == 1 ? "workout" : "workouts")
+          stat(Labels.num(.num(weeks.reduce(0) { $0 + $1.volume } / vol.divisor)), "\(vol.label) volume")
           stat(Labels.num(.num(weeks.reduce(0) { $0 + $1.minutes } / 60)), "hours")
         }
         Chart(weeks, id: \.start) { w in
-          BarMark(x: .value("Week", Dates.noon(w.start) ?? Date(), unit: .weekOfYear), y: .value("Volume", w.volume / 1000))
+          BarMark(x: .value("Week", Dates.noon(w.start) ?? Date(), unit: .weekOfYear), y: .value("Volume", w.volume / vol.divisor))
             .foregroundStyle(Theme.accent)
         }
-        .chartYAxisLabel("t")
+        .chartYAxisLabel(vol.label)
         .frame(height: 160)
-        .accessibilityLabel("Volume per week")
+        .accessibilityLabel("Volume per week, in \(vol.label == "t" ? "tonnes" : "thousands of pounds")")
+        .accessibilityIdentifier("volume-chart-\(vol.label)")
       }
       Section {
         if bw.count >= 2, let lo = bw.map(\.w).min(), let hi = bw.map(\.w).max() {

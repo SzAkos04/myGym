@@ -4,6 +4,7 @@
 // imported) and run with the web's own lib functions on sessions built by buildCombinedEntries.
 import { rng, some, U, run, write, lib, IDS } from './lib.mjs'
 const H = await lib('history.js'), WM = await lib('workout-model.js'), SM = await lib('session-merge.js'), SF = await lib('supersetFlow.js')
+const R = await lib('rotation.js'), FMT = await lib('format.js')
 const BF = await lib('backfill.js'), FW = await lib('finish-workout.js'), OR = await lib('onerm.js'), X = await lib('exercises.js'), D = await lib('dumbbells.js'), P = await lib('progression.js')
 const r = rng(65)
 const times = (n, f) => Array.from({ length: n }, f)
@@ -29,6 +30,14 @@ const state = () => {
   // some sets already ticked, as mid-session
   entries.forEach(e => e.sets.forEach(s => { if (r.chance(0.4)) { s.done = true; s.at = 1770000000000 + Math.floor(r.next() * 3600000) } }))
   S.active = { id: 'a1', d: '2026-11-24', start: 1770000000000, routineIds, name: 'Push', bw: null, cur: 0, entries, workoutView: 'cards' }
+  if (r.chance(0.4)) {
+    // a loop of the routines; the earlier sessions of the pass already done, so this one may complete it
+    const seq = routines.map(x => x.id).concat(r.chance(0.5) ? ['r9'] : [])
+    S.routines.push({ id: 'r9', name: 'Other', ex: [] })
+    S.rotation = { id: 'rot', sequence: [...seq].reverse(), label: 'Loop' }
+    S.queue = { ids: [...seq].reverse(), since: 1769000000000, startsOn: '2026-01-21', label: 'Loop', rotationId: r.pick(['rot', 'rot', 'coach']) }
+    if (seq.includes('r9')) S.workouts.push({ id: 'w-r9', d: '2026-11-20', start: 1769900000000 + 3600000 * 24 * 300, routineIds: ['r9'], name: 'Other', entries: [] })
+  }
   return S
 }
 
@@ -92,6 +101,7 @@ const finish = (S0, now) => {
   w.entries.forEach(e => { const mx = H.bestWeightForEntry(e); if (mx > 0 && X.beatsWeight(e.id, mx, (S.exWeights[e.id] || {}).w || 0)) S.exWeights[e.id] = { w: mx, d: w.d } })
   S.workouts.push(w)
   S.active = null
+  R.refillAfter(S, w, FMT.isoOf(new Date(now)), now)
   return { state: S, workout: w, prs, e1prs }
 }
 const pickEntry = S => Math.floor(r.next() * S.active.entries.length)

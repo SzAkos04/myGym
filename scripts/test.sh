@@ -10,14 +10,18 @@ echo "== gymkit";  (cd GymKit && swift test --quiet)
 [ -n "${FAST:-}" ] && { echo ok; exit 0; }
 
 mkdir -p build
-# A real myGym API on a scratch folder for the sync tests (GymKit's and the UI test's); without Node they are skipped.
+# A real myGym API on a scratch folder for the sync tests (GymKit's and the UI test's). Without Node or the myGym repo
+# they are skipped, and the run says so; a server that would not start (or a port answered by something else) fails it.
 . scripts/it-server.sh
 trap it_server_stop EXIT
-if it_server_start; then
-  echo "== sync tests against the real API"
-  (cd GymKit && swift test --quiet --filter SyncLiveServerTests) || { echo "SYNC TESTS FAILED"; exit 1; }
-  export TEST_RUNNER_MYGYM_IT_URL=$MYGYM_IT_URL TEST_RUNNER_MYGYM_IT_COOKIE=$MYGYM_IT_COOKIE
-fi
+rc=0; it_server_start || rc=$?
+case $rc in
+  0) echo "== sync tests against the real API"
+     (cd GymKit && swift test --quiet --filter SyncLiveServerTests) || { echo "SYNC TESTS FAILED"; exit 1; }
+     export TEST_RUNNER_MYGYM_IT_URL=$MYGYM_IT_URL TEST_RUNNER_MYGYM_IT_COOKIE=$MYGYM_IT_COOKIE ;;
+  1) SKIPPED="the sync tests against the real API" ;;
+  *) exit 1 ;;
+esac
 SIM=${SIM:-iPhone 11 Pro Max test}
 echo "== ui tests on $SIM"
 if ! xcodebuild test -project MyGym.xcodeproj -scheme MyGym -derivedDataPath build/sim CODE_SIGN_IDENTITY=- \
@@ -29,4 +33,4 @@ grep -E "Executed [0-9]+ tests" build/ui-tests.log | tail -1
 echo "== Release build for iPhone"
 xcodebuild build -project MyGym.xcodeproj -scheme MyGym -configuration Release -destination 'generic/platform=iOS' \
   -derivedDataPath build/release CODE_SIGNING_ALLOWED=NO -quiet || { echo "RELEASE BUILD FAILED"; exit 1; }
-echo ok
+[ -n "${SKIPPED:-}" ] && echo "ok, but SKIPPED: $SKIPPED" || echo ok

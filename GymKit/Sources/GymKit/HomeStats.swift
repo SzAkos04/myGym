@@ -6,14 +6,9 @@ extension Today {
   /// Workouts logged from the first day of this week (S.weekStart, Monday by default) up to `iso`, and how many
   /// weekdays the plan (S.week) puts a routine on.
   public static func week(_ S: JSON?, _ iso: String) -> (done: Int, planned: Int) {
-    guard let from = weekStartISO(S, iso) else { return (0, 0) }
-    let done = JS.arrayOf(S["workouts"]).filter { w in w["d"]?.string.map { $0 >= from && $0 <= iso } ?? false }.count
-    let planned = (0..<7).filter { d in
-      guard let raw = S["week"][String(d)] else { return false }
-      return raw.array.map { !$0.isEmpty } ?? JS.truthy(raw)
-    }.count
-    return (done, planned)
+    Rotation.weekTally(S, iso)   // queue.js weekTally: a pass counts each of its sessions once
   }
+
 
   public struct Day: Equatable, Sendable { public let iso: String; public let letter: String; public let trained, planned, today: Bool }
 
@@ -45,6 +40,12 @@ extension Today {
     return n
   }
 
+  /// The month card counts training days (two workouts on one day are one), and says so.
+  public static func monthTally(_ days: [Day]) -> (text: String, accessibility: String) {
+    let n = days.filter(\.trained).count
+    return (Labels.count(n, "day", "days"), "Trained on \(Labels.count(n, "day", "days")) this month")
+  }
+
   /// Every set of an exercise ticked (both sides of a per-side one): its card shows it is finished.
   public static func entryDone(_ e: JSON?) -> Bool {
     let sets = JS.arrayOf(e["sets"])
@@ -67,7 +68,7 @@ extension Today {
 
   private static func weekStartISO(_ S: JSON?, _ iso: String) -> String? {
     guard let day = Dates.noon(iso) else { return nil }
-    let first = Int(S["weekStart"]?.number ?? 1)
+    let first = Dates.weekStartOf(S)
     let wd = Dates.calendar.component(.weekday, from: day) - 1
     return Dates.isoOf(Dates.calendar.date(byAdding: .day, value: -((wd - first + 7) % 7), to: day)!)
   }

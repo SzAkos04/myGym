@@ -178,6 +178,8 @@ public enum Live {
     out["exWeights"] = .object(exWeights)
     out["workouts"] = .array(JS.arrayOf(S["workouts"]) + [.object(w)])
     out["active"] = .null
+    // A rotation's pass this workout completed starts the next one (rotation.js refillAfter, as the web does it).
+    out = Rotation.refillAfter(out, .object(w), today: Dates.isoOf(Date(timeIntervalSince1970: now / 1000)), now: now).0
     return Finished(state: out, workout: w, prs: prs, e1prs: e1prs)
   }
 

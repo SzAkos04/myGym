@@ -51,7 +51,7 @@ struct SyncLiveServerTests {
     // Pairing, then the phone's first read.
     let paired = try await ServerLink.redeem(base: base, code: try await pairCode())
     let link = ServerLink(base: base, token: paired.token)
-    #expect(try await link.me() == nil, "a fresh token is not renewed")
+    #expect(try await link.me().token == nil, "a fresh token is not renewed")
     var phone = try await Sync.run(link, local: [:], ops: []).doc
     #expect(JS.arrayOf(phone["routines"]).count == 2)
 

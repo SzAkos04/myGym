@@ -1,24 +1,25 @@
 import Foundation
 
 /// The document on the phone, one JSON file. Written whole and atomically (a crash leaves the old file or the
-/// new one, never half of one); a file that cannot be read is moved aside as `<name>.unreadable-<ms>.json`
-/// rather than written over, since it may be the only copy of what was logged offline.
+/// new one, never half of one); a file that cannot be parsed is moved aside as `<name>.unreadable-<ms>.json`
+/// rather than written over, since it may be the only copy of what was logged offline. A file that is there and
+/// cannot be read at all (a read error, not a parse error) throws: the caller must not write over it either.
 public struct DocumentFile: Sendable {
   public let url: URL
-  public init(url: URL) { self.url = url }
+  let disk: Disk
+  public init(url: URL, disk: Disk = LocalDisk()) { self.url = url; self.disk = disk }
 
-  public func load() throws -> GymDocument {
-    guard let data = try? Data(contentsOf: url) else { return GymDocument() }
-    if let doc = try? GymDocument(data: data) { return doc }
+  public func load() throws -> GymDocument { try loadReporting().doc }
+
+  /// The document, and the name it was moved aside under when it could not be parsed.
+  public func loadReporting() throws -> (doc: GymDocument, setAside: String?) {
+    guard let data = try disk.read(url) else { return (GymDocument(), nil) }
+    if let doc = try? GymDocument(data: data) { return (doc, nil) }
     let stem = url.deletingPathExtension().lastPathComponent
-    let aside = url.deletingLastPathComponent()
-      .appendingPathComponent("\(stem).unreadable-\(Int64(Date().timeIntervalSince1970 * 1000)).json")
-    try FileManager.default.moveItem(at: url, to: aside)
-    return GymDocument()
+    let name = "\(stem).unreadable-\(Int64(Date().timeIntervalSince1970 * 1000)).json"
+    try disk.move(url, to: url.deletingLastPathComponent().appendingPathComponent(name))
+    return (GymDocument(), name)
   }
 
-  public func save(_ doc: GymDocument) throws {
-    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try doc.data().write(to: url, options: .atomic)
-  }
+  public func save(_ doc: GymDocument) throws { try disk.write(doc.data(), to: url) }
 }

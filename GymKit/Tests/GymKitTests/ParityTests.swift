@@ -64,7 +64,18 @@ extension JSON {
 /// `undefined` where the JS returns nothing (an Optional the port returns as nil and the web as undefined).
 func undef(_ v: JSON?) -> JSON? { v }
 
-@Suite(.serialized) struct ParityTests {   // serialized: the catalogue and History.analysis are shared
+/// The goldens' time zone (scripts/parity/lib.mjs ORACLE_TZ), for each parity test's own task: a run in another zone
+/// (TZ=America/Los_Angeles swift test) reads the same calendar days the JavaScript did.
+struct OracleTimeZone: SuiteTrait, TestTrait, TestScoping {
+  static let zone = TimeZone(identifier: "Europe/Budapest")!
+  var isRecursive: Bool { true }
+  func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+    try await Dates.$zone.withValue(Self.zone) { try await function() }
+  }
+}
+extension Trait where Self == OracleTimeZone { static var oracleTimeZone: Self { OracleTimeZone() } }
+
+@Suite(.serialized, .oracleTimeZone) struct ParityTests {   // serialized: the catalogue and History.analysis are shared
   @Test func workoutModel() throws {
     typealias M = WorkoutModel
     try Parity.check("workout-model", [
@@ -425,6 +436,14 @@ func undef(_ v: JSON?) -> JSON? { v }
       "setLabel": { c in JSON(Labels.setLabel(c.arg(0), c.arg(1), c.arg(2), speedUnit: c.arg(3)?.string)) },
       "fmtNum": { c in JSON(Labels.num(c.arg(0))) },
       "fmtSpeed": { c in JSON(Labels.fmtSpeed(c.arg(0), c.arg(1)?.string)) },
+    ])
+  }
+
+  @Test func units() throws {
+    try Parity.check("units", [
+      "convertWeight": { undef(Units.weight($0.arg(0), $0.arg(1) ?? .null, $0.arg(2) ?? .null)) },
+      "convertBodyWeight": { undef(Units.bodyWeight($0.arg(0), $0.arg(1) ?? .null, $0.arg(2) ?? .null)) },
+      "convertStateUnit": { .object(Units.convertState($0.obj(0), to: $0.arg(1) ?? .null)) },
     ])
   }
 

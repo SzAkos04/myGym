@@ -29,7 +29,9 @@ import Testing
     var s = S.object!
     s["weekStart"] = .num(0)                               // Sunday: 22–28 Nov, the same two
     #expect(Today.week(.object(s), "2026-11-24").done == 2)
-    #expect(Today.week(.object(s), "2026-11-22").done == 0) // Sunday 22nd itself: only that day so far
+    // Asked on Sunday the 22nd: the web's weekTally counts the week's workouts whatever their day (on the phone the
+    // day asked is always today, so a later one cannot exist yet).
+    #expect(Today.week(.object(s), "2026-11-22").done == 2)
   }
 
   @Test func theStreakCountsWeeksInARowWithAWorkout() {

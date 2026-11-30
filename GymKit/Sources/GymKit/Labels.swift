@@ -3,6 +3,11 @@ import Foundation
 /// How the web writes numbers and sets in English (lib/format.js fmtNum, lib/speed.js, history.js setLabel).
 /// Held to the JavaScript by Parity/labels.json.
 public enum Labels {
+  /// "1 change", "2 changes": the number and the word it counts, agreeing.
+  /// Home's banner: the log counts changes (a setting as much as a workout), so it says changes.
+  public static func waitingBanner(_ n: Int) -> String { "\(count(n, "change", "changes")) not on the server yet" }
+  public static func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
+
   /// `fmtNum`: rounded to one decimal (two with `decimals: 2`), thousands grouped: 1,234.5.
   public static func num(_ v: JSON?, decimals: Int = 1) -> String {
     let p = decimals == 2 ? 100.0 : 10.0

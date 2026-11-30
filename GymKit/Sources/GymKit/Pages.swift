@@ -112,6 +112,13 @@ public enum Stats {
     return count.sorted { $0.value.0 != $1.value.0 ? $0.value.0 > $1.value.0 : $0.key < $1.key }.prefix(limit).map(\.value.1)
   }
 
+  /// Volume in thousands of the profile's own unit: tonnes for kg, thousands of pounds for lb (1000 lb is not a
+  /// tonne). The Stats card, its chart and Home's last-session line all use this.
+  public static func volumeScale(_ unit: String) -> (divisor: Double, label: String) { (1000, unit == "lb" ? "k lb" : "t") }
+  public static func volumeText(_ v: Double, unit: String) -> String {
+    let s = volumeScale(unit); return "\(Labels.num(.num(v / s.divisor))) \(s.label)"
+  }
+
   /// Weigh-ins, oldest first: (day, weight).
   public static func bodyweight(_ S: JSON?) -> [(d: String, w: Double)] {
     JS.arrayOf(S["bodyweight"]).compactMap { e in
@@ -130,7 +137,7 @@ public enum Stats {
 public enum Plan {
   /// Weekdays in the profile's order: Monday first unless it chose Sunday (format.js weekOrder; 0 = Sunday).
   public static func order(_ S: JSON?) -> [Int] {
-    let first = S["weekStart"] == .number(0) ? 0 : 1
+    let first = Dates.weekStartOf(S)
     return (0..<7).map { (first + $0) % 7 }
   }
 
@@ -164,4 +171,13 @@ public enum Plan {
   public static func uid(now: Date = Date()) -> String {
     String(Int64(now.timeIntervalSince1970 * 1000), radix: 36) + String((0..<5).map { _ in "0123456789abcdefghijklmnopqrstuvwxyz".randomElement()! })
   }
+}
+
+/// The routine editor's copy: the routine as it was when editing began, and the edits.
+public struct RoutineDraft: Equatable, Sendable {
+  public let base: Obj?
+  public var draft: Obj
+  public init(base: Obj?, id: String) { self.base = base; draft = base ?? ["id": .string(id)] }
+  /// What Save sends: a new routine added, or only the fields edited (Sync.routineSaveOp).
+  public var saveOp: JSON { Sync.routineSaveOp(original: base.map(JSON.object), edited: .object(draft)) }
 }

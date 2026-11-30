@@ -5,10 +5,13 @@ public struct Launch: Sendable {
   /// UI tests only: where the document is kept (a fresh folder per test), and whether to start it from the demo profile.
   public let dataDir: String?
   public let seedDemo: Bool
+  /// UI tests only: `MYGYM_SEED=history` starts from the demo's workouts with no routines (a profile with a past and no plan).
+  public let seedHistoryOnly: Bool
   public init(environment: [String: String]) {
     demo = environment["MYGYM_DEMO"] == "1"
     dataDir = environment["MYGYM_DATA_DIR"].flatMap { $0.isEmpty ? nil : $0 }
-    seedDemo = environment["MYGYM_SEED"] == "demo"
+    seedDemo = environment["MYGYM_SEED"] == "demo" || environment["MYGYM_SEED"] == "history"
+    seedHistoryOnly = environment["MYGYM_SEED"] == "history"
   }
 }
 

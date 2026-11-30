@@ -7,6 +7,8 @@ struct HomeView: View {
   @Binding var tab: AppTab
   @State private var importing = false
   @State private var importError: String?
+  /// A backup picked from the menu over data already here: replaced only after "Replace".
+  @State private var replacing: Data?
   @State private var showSync = false
   @State private var showSettings = false
 
@@ -23,11 +25,14 @@ struct HomeView: View {
           Text(Today.greeting(hour: Calendar.current.component(.hour, from: Date()))).font(.title2.weight(.bold))
         }
         // Only when the sync needs a look: signed out, or workouts that have not reached the server.
+        if let issue = store.storageIssue {
+          Button { showSync = true } label: { Label(issue, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(.red) }
+            .accessibilityIdentifier("storage-banner")
+        }
         if store.connection != nil && (store.syncState == .signedOut || store.waiting > 0) {
           Button { showSync = true } label: {
             Label {
-              Text(store.syncState == .signedOut ? "Signed out of the server: pair again"
-                   : "\(store.waiting) \(store.waiting == 1 ? "workout" : "workouts") not on the server yet")
+              Text(store.syncState == .signedOut ? "Signed out of the server: pair again" : Labels.waitingBanner(store.waiting))
             } icon: { Image(systemName: store.syncState == .signedOut ? "person.crop.circle.badge.exclamationmark" : "icloud.slash") }
             .font(.subheadline)
           }
@@ -48,19 +53,28 @@ struct HomeView: View {
             Text("Nothing planned today. Any routine below still starts a workout.").font(.subheadline).foregroundStyle(.secondary)
           }
         }
-        if store.routines.isEmpty {
+        // The start card replaces nothing: only on a phone with nothing on it and no account (a profile with history
+        // and no routines, a running workout or a paired phone gets a card that only points to the Plan tab).
+        if store.isBlank && store.connection == nil && store.owner == nil && !store.demo {
           Card {
             Text("Get started").font(.title3.weight(.semibold))
-            Text("No routines yet. Bring your data over from the web app (Settings → Export backup (JSON)), or try the app with example data.")
+            Text("Nothing here yet. Connect to your server, bring your data over from the web app (Settings → Export backup (JSON)), or try the app with example data.")
               .font(.subheadline).foregroundStyle(.secondary)
-            Button { showSync = true } label: { Label("Connect to your server", systemImage: "link") }
+            Button { showSync = true } label: { Label("Connect to your server", systemImage: "link").frame(minHeight: 44) }
               .accessibilityIdentifier("connect")
-            Button { importing = true } label: { Label("Import a backup", systemImage: "square.and.arrow.down") }
+            Button { importing = true } label: { Label("Import a backup", systemImage: "square.and.arrow.down").frame(minHeight: 44) }
               .accessibilityIdentifier("import-backup")
-            Button { store.loadDemo() } label: { Label("Try with demo data", systemImage: "sparkles") }
+            Button { try? store.loadDemo() } label: { Label("Try with demo data", systemImage: "sparkles").frame(minHeight: 44) }
               .accessibilityIdentifier("load-demo")
           }
-        } else {
+        } else if store.routines.isEmpty {
+          Card {
+            Text("No routines yet").font(.title3.weight(.semibold))
+            Text("Make one on the Plan tab.").font(.subheadline).foregroundStyle(.secondary)
+          }
+          .accessibilityIdentifier("no-routines")
+        }
+        if !store.routines.isEmpty || !store.doc.workouts.isEmpty {
           let up = Today.goesUp(store.S, today)
           if !up.isEmpty { GoesUpCard(items: up) }
           WeekCard(days: Today.weekDays(store.S, iso), done: week.done, planned: week.planned, streak: Today.streakWeeks(store.S, iso))
@@ -108,9 +122,10 @@ struct HomeView: View {
           Button { showSync = true } label: { Label(store.connection == nil ? "Connect to your server" : "Sync", systemImage: "arrow.triangle.2.circlepath") }
             .accessibilityIdentifier("menu-sync")
           // A backup replaces the profile: only for a phone that is not connected (the server's copy wins there).
-          if store.connection == nil {
+          if store.connection == nil && store.owner == nil && !store.demo {
             Button { importing = true } label: { Label("Import a backup", systemImage: "square.and.arrow.down") }
               .disabled(store.active != nil)
+              .accessibilityIdentifier("menu-import")
           }
         } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("More") }
         .accessibilityIdentifier("home-menu")
@@ -121,8 +136,17 @@ struct HomeView: View {
       let ok = url.startAccessingSecurityScopedResource()
       defer { if ok { url.stopAccessingSecurityScopedResource() } }
       do { try store.importBackup(Data(contentsOf: url)) }
+      catch GymStore.ProfileError.notEmpty { replacing = try? Data(contentsOf: url) }
+      catch GymStore.ProfileError.paired { importError = "This phone syncs with your server: import the backup in the web app instead." }
+      catch GymStore.ProfileError.running { importError = "Finish or discard the running workout first." }
       catch { importError = "That file is not a myGym backup. Use Settings → Export backup (JSON) in the web app." }
     }
+    .confirmationDialog("Replace this phone's data?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }), titleVisibility: .visible) {
+      Button("Replace with the backup", role: .destructive) {
+        if let d = replacing { do { try store.importBackup(d, replace: true) } catch { importError = "That file is not a myGym backup." } }
+        replacing = nil
+      }
+    } message: { Text("Every workout, routine and weigh-in on this phone is replaced by the backup's.") }
     .alert("Could not import", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
       Button("OK") { importError = nil }
     } message: { Text(importError ?? "") }
@@ -229,7 +253,7 @@ private struct LastCard: View {
         Spacer()
         Text(last.daysAgo == 0 ? "today" : last.daysAgo == 1 ? "yesterday" : "\(last.daysAgo) days ago").font(.subheadline).foregroundStyle(.secondary)
       }
-      Text([last.name, last.mins > 0 ? "\(last.mins) min" : nil, "\(Today.num(last.volume / 1000, decimals: 1)) t"].compactMap { $0 }.joined(separator: " · "))
+      Text([last.name, last.mins > 0 ? "\(last.mins) min" : nil, Stats.volumeText(last.volume, unit: unit)].compactMap { $0 }.joined(separator: " · "))
         .monospacedDigit()
       if !records.isEmpty {
         Text(records.count == 1 ? "Latest record" : "Latest records").font(.subheadline).foregroundStyle(.secondary).padding(.top, 2)
@@ -262,11 +286,12 @@ private struct ProgressSection: View {
         ForEach(tiles, id: \.1) { t, name, what, span in TrendTile(trend: t, name: name, what: what, span: span, unit: unit) }
       }
     }
+    let tally = Today.monthTally(month.days)
     Card {
       HStack {
         Text(month.days.first.flatMap { Dates.noon($0.iso) }?.formatted(.dateTime.month(.wide).locale(Locale(identifier: "en_GB"))) ?? "").font(.headline)
         Spacer()
-        Text("\(month.days.filter(\.trained).count) workouts").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+        Text(tally.text).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).accessibilityIdentifier("month-tally")
       }
       LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 5) {
         ForEach(0..<month.offset, id: \.self) { _ in Color.clear.frame(height: 22) }
@@ -278,7 +303,7 @@ private struct ProgressSection: View {
         }
       }
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel("Trained on \(month.days.filter(\.trained).count) days this month")
+      .accessibilityLabel(tally.accessibility)
     }
   }
 }

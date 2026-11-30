@@ -101,7 +101,7 @@ extension Today {
           let first = Dates.noon(String(iso.prefix(8)) + "01") else { return (0, []) }
     let logged = Set(JS.arrayOf(S["workouts"]).compactMap { $0["d"]?.string })
     let wd = Dates.calendar.component(.weekday, from: first) - 1
-    let offset = (wd - Int(S["weekStart"]?.number ?? 1) + 7) % 7
+    let offset = (wd - Dates.weekStartOf(S) + 7) % 7
     let days = range.map { n -> Day in
       let d = Dates.isoOf(Dates.calendar.date(byAdding: .day, value: n - 1, to: first)!)
       return Day(iso: d, letter: "\(n)", trained: logged.contains(d), planned: false, today: d == iso)

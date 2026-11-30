@@ -27,9 +27,37 @@ public enum Sync {
   public static func upsertOp(_ list: String, _ entry: JSON) -> JSON {
     .object(["kind": .string("upsert"), "list": .string(list), "entry": entry])
   }
+  /// The routine editor's Save: a new routine is added; an edit changes only the fields the editor changed, on the
+  /// routine as the server has it, and nothing when the web deleted it meanwhile (an upsert of the whole routine would
+  /// bring it back, and would undo a field the web added since).
+  public static func routineSaveOp(original: JSON?, edited: JSON) -> JSON {
+    guard case .object(let before)? = original else { return upsertOp("routines", edited) }
+    let after = JS.objectOf(edited)
+    var set: Obj = [:]
+    for (k, v) in after where before[k] != v { set[k] = v }
+    return patchOp("routines", key: entryKey("routines", original), set: set, unset: before.keys.filter { after[$0] == nil }.sorted())
+  }
+  /// Some fields of an entry the list has; nothing when it has none by that key any more.
+  public static func patchOp(_ list: String, key: String, set: Obj, unset: [String] = []) -> JSON {
+    .object(["kind": .string("patch"), "list": .string(list), "key": .string(key), "set": .object(set), "unset": .array(unset.map(JSON.string))])
+  }
   public static func removeOp(_ list: String, _ key: String) -> JSON {
     .object(["kind": .string("remove"), "list": .string(list), "key": .string(key)])
   }
+  /// After a finished workout: a rotation's pass it completed starts the next one (rotation.js refillAfter), on the copy
+  /// the operation reaches, so a pass the web moved on meanwhile is not set back.
+  public static func refillOp(_ workoutKey: String, today: String, now: Double) -> JSON {
+    .object(["kind": .string("refill"), "workout": .string(workoutKey), "today": .string(today), "now": .num(now)])
+  }
+  /// A change to the loop, as a command (Plan): "save" (ids, label), "choose" (train in a loop), "fixedWeek",
+  /// "newPass" (start over; `active` is the session running on this phone, which counts for it), "stop".
+  public static func rotationOp(_ action: String, ids: [JSON]? = nil, label: JSON? = nil, today: String, now: Double,
+                                newId: String? = nil, active: JSON? = nil) -> JSON {
+    var o: Obj = ["kind": .string("rotation"), "action": .string(action), "today": .string(today), "now": .num(now)]
+    o["ids"] = ids.map(JSON.array); o["label"] = label; o["newId"] = newId.map(JSON.string); o["active"] = active
+    return .object(o)
+  }
+
   /// The key an entry of `list` is known by, as the server's removal records know it.
   public static func entryKey(_ list: String, _ x: JSON?) -> String {
     switch list {
@@ -44,7 +72,8 @@ public enum Sync {
   /// it beats what the document has (the web may have gone further meanwhile). Playing one twice changes nothing.
   public static func replay(_ ops: [JSON], onto doc: Obj) -> Obj {
     var out = doc
-    for op in ops {
+    for raw in ops {
+      let op = inUnit(raw, of: out)
       switch op["kind"]?.string {
       case "set":
         out[JS.string(op["key"])] = JS.isNullish(op["value"]) ? nil : op["value"]
@@ -63,10 +92,42 @@ public enum Sync {
         if let i = xs.firstIndex(where: { entryKey(list, $0) == key }) { xs[i] = entry } else { xs.append(entry) }
         out[list] = .array(xs)
         continue
+      case "patch":
+        let list = JS.string(op["list"]), key = JS.string(op["key"])
+        var xs = JS.arrayOf(out[list])
+        guard let i = xs.firstIndex(where: { entryKey(list, $0) == key }) else { continue }   // deleted meanwhile: it stays deleted
+        var e = JS.objectOf(xs[i])
+        for (k, v) in JS.objectOf(op["set"]) { e[k] = v }
+        for k in JS.arrayOf(op["unset"]) { e[JS.string(k)] = nil }
+        xs[i] = .object(e)
+        out[list] = .array(xs)
+        continue
       case "remove":
         let list = JS.string(op["list"]), key = JS.string(op["key"])
         guard let xs = out[list]?.array else { continue }
         out[list] = .array(xs.filter { entryKey(list, $0) != key })
+        continue
+      case "refill":
+        let key = JS.string(op["workout"])
+        if let w = JS.arrayOf(out["workouts"]).first(where: { workoutKey($0) == key }) {
+          out = Rotation.refillAfter(out, w, today: JS.string(op["today"]), now: JS.number(op["now"])).0
+        }
+        continue
+      case "rotation":
+        let today = JS.string(op["today"]), now = JS.number(op["now"])
+        switch op["action"]?.string {
+        case "save": out = Rotation.saveRotation(out, ids: JS.arrayOf(op["ids"]), label: op["label"] ?? .string(""), today: today, now: now, newId: JS.string(op["newId"]))
+        case "choose": out = Rotation.chooseRotation(out, today: today, now: now).0
+        case "fixedWeek": out = Rotation.chooseFixedWeek(out, today: today)
+        case "stop": out = Rotation.stopPass(out, today: today)
+        case "newPass":
+          // the session running on the phone counts for the new pass; the copy keeps its own running session
+          let kept = out["active"]
+          if let a = op["active"] { out["active"] = a }
+          out = Rotation.startNewPass(out, today: today, now: now)
+          out["active"] = kept
+        default: break
+        }
         continue
       case "finished": break
       default: continue
@@ -84,6 +145,38 @@ public enum Sync {
       out["exWeights"] = .object(exW)
     }
     return out
+  }
+
+  /// An operation as the document it reaches needs it: written in one unit (its `unit`) and played onto a profile the
+  /// web has switched to the other, its weights are converted as the web converted the rest (units.js), so 80 kg
+  /// arrives as 176.4 lb, not as 80 lb. An operation from before units were noted is taken as it is.
+  public static func inUnit(_ op: JSON, of doc: Obj) -> JSON {
+    guard let u = op["unit"], !JS.isNullish(u) else { return op }
+    let to = Units.of(doc)
+    guard u != to, case .object(var o) = op else { return op }
+    func conv(_ part: Obj) -> Obj { var p = part; p["unit"] = u; return Units.convertState(p, to: to) }
+    switch o["kind"]?.string {
+    case "finished":
+      let c = conv(["workouts": .array([o["workout"] ?? .null]), "exWeights": .object(JS.objectOf(o["exWeights"]))])
+      o["workout"] = JS.arrayOf(c["workouts"]).first; o["exWeights"] = c["exWeights"]
+    case "upsert":
+      let list = JS.string(o["list"])
+      if ["workouts", "bodyweight", "routines"].contains(list) { o["entry"] = JS.arrayOf(conv([list: .array([o["entry"] ?? .null])])[list]).first }
+    case "patch":
+      if JS.string(o["list"]) == "routines", o["set"]?["ex"] != nil {
+        var set = JS.objectOf(o["set"])
+        set["ex"] = JS.arrayOf(conv(["routines": .array([.object(["ex": set["ex"]!])])])["routines"]).first?["ex"]
+        o["set"] = .object(set)
+      }
+    case "set":
+      if JS.string(o["key"]) == "targetW" { o["value"] = conv(["targetW": o["value"] ?? .null])["targetW"] }
+    case "setKey":
+      let map = JS.string(o["map"]), key = JS.string(o["key"])
+      if ["barWeights", "exWeights"].contains(map), let v = o["value"] { o["value"] = conv([map: .object([key: v])])[map]?[key] }
+    default: break
+    }
+    o["unit"] = to
+    return .object(o)
   }
 
   /// Which workout this is, the way the web tells them apart (session-edit.js, history.js pinnedNoteFor): its id,
@@ -118,7 +211,16 @@ public enum Sync {
   public static func forPush(_ doc: Obj) -> Obj { var d = doc; d["active"] = nil; return d }
 
   /// The server's document as this phone's, with the session that is running here kept.
-  public static func adopt(server: Obj, local: Obj) -> Obj { var d = server; d["active"] = local["active"]; return d }
+  /// The session running here is in this phone's unit: in the server's when the web switched it meanwhile.
+  public static func adopt(server: Obj, local: Obj) -> Obj {
+    var d = server
+    if let a = local["active"], JS.truthy(a), Units.of(local) != Units.of(server) {
+      d["active"] = Units.convertState(["unit": Units.of(local), "active": a], to: Units.of(server))["active"]
+    } else {
+      d["active"] = local["active"]
+    }
+    return d
+  }
 
   public struct Outcome: Sendable {
     public let doc: Obj; public let changed: Bool; public let sent: Int
@@ -170,11 +272,12 @@ public struct ServerLink: Sendable {
 
   public let base: URL
   public let token: String?
-  let session: URLSession
+  let transport: HTTPTransport
 
-  public init(base: URL, token: String?, session: URLSession = .shared) {
-    self.base = base; self.token = token; self.session = session
+  public init(base: URL, token: String?, transport: @escaping HTTPTransport) {
+    self.base = base; self.token = token; self.transport = transport
   }
+  public init(base: URL, token: String?, session: URLSession = .shared) { self.init(base: base, token: token, transport: session.transport) }
 
   /// The address as typed: `https://` when it names no scheme (docs/MOBILE.md), no trailing slash.
   public static func url(from address: String) -> URL? {
@@ -187,23 +290,32 @@ public struct ServerLink: Sendable {
   }
 
   /// Pairing: the one-time code from the web's Settings → "Pair the mobile app" for a token (POST /api/pair/redeem).
-  public static func redeem(base: URL, code: String, session: URLSession = .shared) async throws -> (token: String, name: String) {
-    let link = ServerLink(base: base, token: nil, session: session)
+  /// The account a token belongs to (the server's user id: names are not unique).
+  public struct Account: Sendable, Equatable, Codable { public let id: String; public let name: String }
+
+  public static func redeem(base: URL, code: String, session: URLSession = .shared) async throws -> (token: String, account: Account) {
+    try await redeem(base: base, code: code, transport: session.transport)
+  }
+  public static func redeem(base: URL, code: String, transport: @escaping HTTPTransport) async throws -> (token: String, account: Account) {
+    let link = ServerLink(base: base, token: nil, transport: transport)
     let (status, reply) = try await link.call("POST", "/api/pair/redeem", body: .object(["code": .string(code.trimmingCharacters(in: .whitespaces).uppercased())]))
     if status == 400 { throw Failure.badCode }
-    guard status == 200, let token = reply["token"]?.string else { throw Failure.server(status) }
-    return (token, JS.string(reply["user"]?["name"]))
+    guard status == 200 else { throw Failure.server(status) }
+    guard let token = reply["token"]?.string, let id = reply["user"]?["id"]?.string, !id.isEmpty else { throw Failure.badReply }
+    return (token, Account(id: id, name: JS.string(reply["user"]?["name"])))
   }
 
-  /// Who the token belongs to; a new token when the old one is past half its life (GET /api/me), else nil.
-  public func me() async throws -> String? {
+  /// Who the token belongs to, and a new token when the old one is past half its life (GET /api/me).
+  public func me() async throws -> (account: Account, token: String?) {
     let (_, reply) = try await ok("GET", "/api/me")
-    return reply["token"]?.string
+    guard let id = reply["user"]?["id"]?.string, !id.isEmpty else { throw Failure.badReply }
+    return (Account(id: id, name: JS.string(reply["user"]?["name"])), reply["token"]?.string)
   }
 
   public func rev() async throws -> (rev: Double, wid: String?) {
     let (_, reply) = try await ok("GET", "/api/data/rev")
-    return (JS.number(reply["rev"]), reply["wid"]?.string)
+    guard case .number(let rev)? = reply["rev"], rev.isFinite else { throw Failure.badReply }
+    return (rev, reply["wid"]?.string)
   }
 
   /// The whole document, with its `_rev` and `_wid`.
@@ -221,7 +333,11 @@ public struct ServerLink: Sendable {
     let (status, reply) = try await call("PUT", "/api/data", body: .object(body))
     if status == 409, let s = reply["state"]?.object { return .conflict(s) }
     try check(status)
-    return .saved(rev: JS.number(reply["rev"]), wid: reply["wid"]?.string)
+    // The receipt is what says the write is on the server (api/server.js: { ok, rev, wid }, rev one past the one
+    // written over, two when the server put something back). Anything else (a proxy's page, an empty answer) is no
+    // receipt: the operations stay queued, and a later sync plays them again, which changes nothing twice.
+    guard case .number(let rev)? = reply["rev"], rev.isFinite, rev == rev.rounded(), rev > baseRev else { throw Failure.badReply }
+    return .saved(rev: rev, wid: reply["wid"]?.string)
   }
 
   private func ok(_ method: String, _ path: String) async throws -> (Int, JSON) {
@@ -241,20 +357,60 @@ public struct ServerLink: Sendable {
     r.timeoutInterval = 30
     if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     if let body { r.httpBody = body.data(); r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-    let (data, resp) = try await session.data(for: r)
-    let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+    let (data, status) = try await transport(r)
     return (status, (try? JSON(data: data)) ?? .null)
   }
 }
 
-/// The operations not yet on the server (`Sync`), in a file beside the document, written whole each time.
+/// The operations not yet on the server (`Sync`), in a file beside the document, written whole each time, with the
+/// account they belong to: the log and its owner are one write, so a log is never sent to an account it was not
+/// written for. A file the first builds wrote (a bare list) has no owner.
 public struct OpLog: Sendable {
+  public struct Owner: Equatable, Sendable {
+    public var server: String, userId: String?, account: String
+    public init(server: String, userId: String?, account: String) { self.server = server; self.userId = userId; self.account = account }
+    var json: JSON { var o: Obj = ["server": .string(server), "account": .string(account)]; o["userId"] = userId.map(JSON.string); return .object(o) }
+    init?(_ j: JSON?) {
+      guard let server = j?["server"]?.string else { return nil }
+      self.init(server: server, userId: j?["userId"]?.string, account: JS.string(j?["account"]))
+    }
+  }
+  public struct Contents: Equatable, Sendable {
+    public var owner: Owner?, ops: [JSON]
+    public init(owner: Owner?, ops: [JSON]) { self.owner = owner; self.ops = ops }
+  }
+  public enum Failure: Error { case unreadable }
+
   public let url: URL
-  public init(url: URL) { self.url = url }
+  let disk: Disk
+  public init(url: URL, disk: Disk = LocalDisk()) { self.url = url; self.disk = disk }
 
-  public func load() -> [JSON] { (try? Data(contentsOf: url)).flatMap { try? JSON(data: $0) }?.array ?? [] }
+  /// No file: nothing queued. A file that cannot be read or parsed throws: it is the only copy of what waits.
+  public func load() throws -> Contents {
+    guard let data = try disk.read(url) else { return Contents(owner: nil, ops: []) }
+    guard let j = try? JSON(data: data) else { throw Failure.unreadable }
+    if let list = j.array { return Contents(owner: nil, ops: list) }
+    guard let ops = j["ops"]?.array else { throw Failure.unreadable }
+    return Contents(owner: Owner(j["owner"]), ops: ops)
+  }
 
-  public func save(_ ops: [JSON]) throws {
-    try JSON.array(ops).data().write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  public func save(_ c: Contents) throws {
+    var o: Obj = ["ops": .array(c.ops)]
+    o["owner"] = c.owner?.json
+    try disk.write(JSON.object(o).data(), to: url)
+  }
+
+  /// A copy beside the log, `ops.<why>-<ms>.json` (a log set aside, or one kept for its account); its name.
+  public func keep(_ c: Contents, as why: String) throws -> String {
+    let name = "ops.\(why)-\(Int64(Date().timeIntervalSince1970 * 1000)).json"
+    try OpLog(url: url.deletingLastPathComponent().appendingPathComponent(name), disk: disk).save(c)
+    return name
+  }
+
+  /// Moves an unreadable log out of the way, untouched: `ops.unreadable-<ms>.json`.
+  public func setAside() throws -> String {
+    let name = "ops.unreadable-\(Int64(Date().timeIntervalSince1970 * 1000)).json"
+    try disk.move(url, to: url.deletingLastPathComponent().appendingPathComponent(name))
+    return name
   }
 }

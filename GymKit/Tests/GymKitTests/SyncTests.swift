@@ -30,8 +30,8 @@ import Testing
   @Test func whatIsPushedLeavesTheRunningSessionOnThePhone() {
     let doc: Obj = ["active": .object(["id": .string("a")]), "unit": .string("kg")]
     #expect(Sync.forPush(doc)["active"] == nil)
-    let adopted = Sync.adopt(server: ["unit": .string("lb")], local: doc)
-    #expect(adopted["active"] == doc["active"] && adopted["unit"] == .string("lb"))
+    let adopted = Sync.adopt(server: ["unit": .string("kg"), "web": .bool(true)], local: doc)
+    #expect(adopted["active"] == doc["active"] && adopted["web"] == .bool(true))
   }
 
   @Test func addressesBecomeServerURLs() {
@@ -52,7 +52,7 @@ import Testing
   @Test func pairingTradesTheCodeForAToken() async throws {
     FakeServer.reset()
     let paired = try await ServerLink.redeem(base: Self.base, code: " ab12cd ", session: FakeServer.session)
-    #expect(paired.token == "tok" && paired.name == "Ákos")
+    #expect(paired.token == "tok" && paired.account == ServerLink.Account(id: "u1", name: "Ákos"))
     #expect(FakeServer.log.last == "POST /api/pair/redeem AB12CD")
     await #expect(throws: ServerLink.Failure.badCode) { try await ServerLink.redeem(base: Self.base, code: "nope", session: FakeServer.session) }
   }
@@ -65,9 +65,10 @@ import Testing
   @Test func meHandsBackARenewedToken() async throws {
     FakeServer.reset()
     FakeServer.renew = "tok2"
-    #expect(try await link().me() == "tok2")
+    #expect(try await link().me().token == "tok2")
     FakeServer.renew = nil
-    #expect(try await link().me() == nil)
+    #expect(try await link().me().token == nil)
+    #expect(try await link().me().account.id == "u1")
   }
 
   @Test func nothingToSendAndNothingNewIsOneSmallRequest() async throws {
@@ -156,12 +157,12 @@ final class FakeServer: URLProtocol, @unchecked Sendable {
     case ("POST", "/api/pair/redeem"):
       let code = JS.string(json["code"])
       Self.log.append("POST /api/pair/redeem \(code)")
-      code == "AB12CD" ? reply(200, .object(["token": .string("tok"), "user": .object(["name": .string("Ákos")])])) : reply(400, .object(["code": .string("pair-invalid")]))
+      code == "AB12CD" ? reply(200, .object(["token": .string("tok"), "user": .object(["id": .string("u1"), "name": .string("Ákos")])])) : reply(400, .object(["code": .string("pair-invalid")]))
     case _ where !authed:
       Self.log.append("\(method) \(path) 401"); reply(401, .object(["error": .string("not signed in")]))
     case ("GET", "/api/me"):
       Self.log.append("GET /api/me")
-      var o: Obj = ["user": .object(["name": .string("Ákos")])]
+      var o: Obj = ["user": .object(["id": .string("u1"), "name": .string("Ákos")])]
       if let t = Self.renew { o["token"] = .string(t) }
       reply(200, .object(o))
     case ("GET", "/api/data/rev"):
@@ -198,10 +199,17 @@ final class FakeServer: URLProtocol, @unchecked Sendable {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     let log = OpLog(url: dir.appendingPathComponent("ops.json"))
-    #expect(log.load().isEmpty)
-    try log.save([SyncReplayTests.op, SyncReplayTests.op])
-    #expect(log.load() == [SyncReplayTests.op, SyncReplayTests.op])
-    try log.save([])
-    #expect(log.load().isEmpty)
+    #expect(try log.load() == OpLog.Contents(owner: nil, ops: []))
+    let owner = OpLog.Owner(server: "https://gym.test", userId: "u1", account: "Ákos")
+    try log.save(OpLog.Contents(owner: owner, ops: [SyncReplayTests.op, SyncReplayTests.op]))
+    #expect(try log.load() == OpLog.Contents(owner: owner, ops: [SyncReplayTests.op, SyncReplayTests.op]))
+    try log.save(OpLog.Contents(owner: owner, ops: []))
+    #expect(try log.load().ops.isEmpty)
+    // the first builds wrote a bare list, with no account
+    try JSON.array([SyncReplayTests.op]).data().write(to: log.url)
+    #expect(try log.load() == OpLog.Contents(owner: nil, ops: [SyncReplayTests.op]))
+    // a file that is there and cannot be read is not "nothing queued"
+    try Data("[{".utf8).write(to: log.url)
+    #expect(throws: OpLog.Failure.self) { try log.load() }
   }
 }
