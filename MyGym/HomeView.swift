@@ -29,14 +29,14 @@ struct HomeView: View {
           Button { showSync = true } label: { Label(issue, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(.red) }
             .accessibilityIdentifier("storage-banner")
         }
-        if store.connection != nil && (store.syncState == .signedOut || store.waiting > 0) {
-          Button { showSync = true } label: {
-            Label {
-              Text(store.syncState == .signedOut ? "Signed out of the server: pair again" : Labels.waitingBanner(store.waiting))
-            } icon: { Image(systemName: store.syncState == .signedOut ? "person.crop.circle.badge.exclamationmark" : "icloud.slash") }
-            .font(.subheadline)
-          }
-          .accessibilityIdentifier("sync-banner")
+        // Whether this phone reaches the server, always in sight once there is a server (or data without one).
+        if store.serverStatus != .demo && !(store.isBlank && store.connection == nil && store.owner == nil) {
+          Button { showSync = true } label: { ServerStatusRow(status: store.serverStatus) }
+            .accessibilityIdentifier("server-status")
+        }
+        if store.connection != nil && store.syncState != .signedOut && store.waiting > 0 {
+          Button { showSync = true } label: { Label(Labels.waitingBanner(store.waiting), systemImage: "icloud.and.arrow.up").font(.subheadline) }
+            .accessibilityIdentifier("sync-banner")
         }
         if store.active != nil {
           Hero(caption: "In progress", title: JS.string(store.active?["name"]), action: "Resume workout", symbol: "play.fill") { tab = .workout }
@@ -342,5 +342,24 @@ struct Card<Content: View>: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(16)
       .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+  }
+}
+
+/// "Connected · synced 2 min ago", "Syncing…", "Offline: …", "Signed out", "Not connected to a server".
+struct ServerStatusRow: View {
+  let status: GymStore.ServerStatus
+  var body: some View {
+    let (text, symbol, color): (String, String, Color) = switch status {
+    case .connected(let t?): ("Connected · synced \(t.formatted(.relative(presentation: .named)))", "checkmark.icloud", .green)
+    case .connected(nil): ("Connected", "checkmark.icloud", .green)
+    case .syncing: ("Syncing…", "arrow.triangle.2.circlepath.icloud", .secondary)
+    case .offline(let why): ("Offline: \(why)", "icloud.slash", .orange)
+    case .signedOut: ("Signed out of the server: pair again", "person.crop.circle.badge.exclamationmark", .red)
+    case .notPaired, .demo: ("Not connected to a server", "icloud.slash", .secondary)
+    }
+    Label { Text(text).foregroundStyle(.primary) } icon: { Image(systemName: symbol).foregroundStyle(color) }
+      .font(.subheadline)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .contentShape(Rectangle())
   }
 }

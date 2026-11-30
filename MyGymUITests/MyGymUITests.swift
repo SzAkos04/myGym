@@ -238,6 +238,15 @@ final class MyGymUITests: XCTestCase {
     // Pull to refresh, the way a thumb does it: from near the top, a long way down.
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
     XCTAssertTrue(shows(app.staticTexts["Renamed On The Web"], 10), "a pull to refresh syncs")
+    XCTAssertTrue(el("server-status").label.hasPrefix("Connected"), el("server-status").label)
+
+    // Trained on the web meanwhile: the app comes back from the background with it, nothing tapped.
+    try web.edit { s in
+      var rs = s["routines"] as! [[String: Any]]; rs[0]["name"] = "Back From The Web"; s["routines"] = rs
+    }
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    XCTAssertTrue(shows(app.staticTexts["Back From The Web"], 10), "an open syncs")
   }
 
   /// A phone with workouts of its own (here the demo's) is asked before anything is uploaded; "Leave them out" uploads

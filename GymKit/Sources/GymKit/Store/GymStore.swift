@@ -57,6 +57,18 @@ final class GymStore {
   enum SyncState: Equatable { case idle, syncing, offline(String), signedOut }
   var syncState: SyncState = .idle
   var lastSynced: Date?
+  /// What Home shows about the server: whether this phone reaches it (from the last sync's answer).
+  enum ServerStatus: Equatable { case notPaired, demo, syncing, connected(Date?), offline(String), signedOut }
+  var serverStatus: ServerStatus {
+    if demo { return .demo }
+    guard connection != nil else { return .notPaired }
+    switch syncState {
+    case .syncing: return .syncing
+    case .signedOut: return .signedOut
+    case .offline(let why): return .offline(why)
+    case .idle: return .connected(lastSynced)
+    }
+  }
   /// The changes made here and not on the server yet, and the account they (and the document) belong to: kept
   /// through a disconnect, sent when the same account is paired again, set aside when another one is.
   var ops: [JSON] = []
