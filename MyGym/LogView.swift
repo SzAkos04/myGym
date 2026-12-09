@@ -1,41 +1,36 @@
 import Charts
 import SwiftUI
 
-/// The Log tab: body weight and each exercise's progress one tap away, then every workout, newest first, by month.
+/// History: every completed workout as a card, newest first by when it happened, under its month; each exercise's
+/// progress one tap away, and the calendar in the toolbar.
 struct LogView: View {
   @Environment(GymStore.self) private var store
+  @State private var calendar = false
 
   var body: some View {
-    let ws = store.doc.workouts.enumerated().reversed().map { (i: $0.offset, w: $0.element) }
-    let months = Dictionary(grouping: ws) { String((History.workoutDay($0.w) ?? "").prefix(7)) }
-    let bw = Stats.bodyweight(store.S)
+    let ws = store.doc.workouts.sorted { History.workoutAt($0) > History.workoutAt($1) }
+    let months = Dictionary(grouping: ws) { String((History.workoutDay($0) ?? "").prefix(7)) }
     List {
       Section {
-        NavigationLink { BodyWeightView() } label: {
-          HStack {
-            Text("Body weight")
-            Spacer()
-            if let last = bw.last { Text("\(Labels.num(.num(last.w))) \(store.doc.unit)").monospacedDigit().foregroundStyle(.secondary) }
-          }
-          .frame(minHeight: 44)
-        }
-        .accessibilityIdentifier("open-bodyweight")
         NavigationLink { ProgressList() } label: { Text("Progress by exercise").frame(minHeight: 44) }
           .accessibilityIdentifier("open-progress")
       }
       if ws.isEmpty { Text("No workouts yet.").foregroundStyle(.secondary) }
       ForEach(months.keys.sorted(by: >), id: \.self) { m in
-        Section(Self.month(m)) {
-          ForEach(months[m]!, id: \.i) { item in
-            NavigationLink { WorkoutDetail(key: Sync.workoutKey(item.w)) } label: { HistoryRow(w: item.w) }
-              .accessibilityIdentifier("workout-\(Sync.workoutKey(item.w))")
-          }
-        }
+        Section {
+          ForEach(months[m]!, id: \.self) { w in WorkoutCardLink(w: w) }
+        } header: { Text(Self.month(m).uppercased()).font(.footnote.weight(.semibold)) }
       }
     }
     .listStyle(.plain)
-    .navigationTitle("Log")
     .accessibilityIdentifier("screen.history")
+    .navigationTitle("History")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button("Calendar") { calendar = true }.foregroundStyle(Theme.accent).accessibilityIdentifier("open-calendar")
+      }
+    }
+    .sheet(isPresented: $calendar) { CalendarSheet().environment(store) }
   }
 
   static func day(_ iso: String) -> String {
@@ -46,36 +41,146 @@ struct LogView: View {
   }
 }
 
-/// Body weight over time, and today's weigh-in.
-private struct BodyWeightView: View {
+/// A workout card that opens the workout.
+private struct WorkoutCardLink: View {
+  let w: JSON
+  var body: some View {
+    NavigationLink { WorkoutDetail(key: Sync.workoutKey(w)) } label: { WorkoutCard(w: w) }
+      .accessibilityIdentifier("workout-\(Sync.workoutKey(w))")
+      .listRowSeparator(.hidden)
+      .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+  }
+}
+
+/// Its name and day; how long, the volume, the records; then each exercise with the working sets done and the best
+/// set of that workout (not last time's: that is the live workout's Previous).
+private struct WorkoutCard: View {
   @Environment(GymStore.self) private var store
-  @State private var weighIn = false
+  let w: JSON
+  var body: some View {
+    let start = JS.number(w["start"]), end = JS.number(w["end"])
+    let mins = end > start ? Int(((end - start) / 60000).rounded()) : 0
+    let prs = JS.arrayOf(w["prs"]).count
+    let lines = Stats.cardLines(w, S: store.S, locale: .current)
+    VStack(alignment: .leading, spacing: 6) {
+      Text(JS.string(w["name"]).isEmpty ? "Workout" : JS.string(w["name"])).font(.headline)
+      if let d = History.workoutDay(w).flatMap(Dates.noon) {
+        Text(d.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())).font(.subheadline).foregroundStyle(.secondary)
+      }
+      HStack(spacing: 16) {
+        if mins > 0 { Label("\(mins)m", systemImage: "clock.fill") }
+        if JS.number(w["vol"]) > 0 { Label(Stats.volumeText(JS.number(w["vol"]), unit: store.doc.unit), systemImage: "scalemass.fill") }
+        if prs > 0 { Label("\(prs) \(prs == 1 ? "PR" : "PRs")", systemImage: "trophy.fill") }
+      }
+      .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+      if !lines.isEmpty {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
+          GridRow {
+            Text("Exercise").font(.subheadline.weight(.semibold))
+            Text("Best Set").font(.subheadline.weight(.semibold))
+          }
+          ForEach(lines, id: \.id) { l in
+            GridRow {
+              Text("\(l.sets) × \(Today.exerciseName(l.id))").lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+              Text(l.best ?? "—").monospacedDigit().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(.subheadline).foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+          }
+        }
+        .padding(.top, 4)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(14)
+    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
+  }
+}
+
+/// The months since the first workout, scrolled to this one, with the days trained marked. A marked day opens its
+/// workouts (both, when there were two). Weeks start on the profile's week start; days are the phone's local days.
+private struct CalendarSheet: View {
+  @Environment(GymStore.self) private var store
+  @Environment(\.dismiss) private var dismiss
+  @State private var picked: String?
 
   var body: some View {
-    let bw = Stats.bodyweight(store.S)
-    let unit = store.doc.unit
-    List {
-      if bw.count >= 2, let lo = bw.map(\.w).min(), let hi = bw.map(\.w).max() {
-        Chart(bw.suffix(120), id: \.d) { p in
-          LineMark(x: .value("Day", Dates.noon(p.d) ?? Date()), y: .value("Weight", p.w)).foregroundStyle(.primary)
+    let today = Dates.todayISO()
+    let months = Stats.months(store.S, through: today)
+    let first = Dates.weekStartOf(store.S)
+    let letters = (0..<7).map { ["S", "M", "T", "W", "T", "F", "S"][($0 + first) % 7] }
+    NavigationStack {
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 24) {
+            ForEach(months, id: \.self) { m in
+              let grid = Today.monthDays(store.S, m + "-01")
+              VStack(alignment: .leading, spacing: 8) {
+                Text(LogView.month(m)).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
+                  ForEach(0..<grid.offset, id: \.self) { k in Color.clear.frame(height: 1).id("\(m)-pad-\(k)") }
+                  ForEach(grid.days, id: \.iso) { d in day(d) }
+                }
+              }
+              .id(m)
+            }
+          }
+          .padding()
         }
-        .chartYScale(domain: (lo - 1)...(hi + 1))
-        .frame(height: 180)
-        .accessibilityLabel("Body weight over time")
+        .safeAreaInset(edge: .top, spacing: 0) {
+          HStack(spacing: 4) { ForEach(Array(letters.enumerated()), id: \.offset) { _, l in Text(l).frame(maxWidth: .infinity) } }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal).padding(.vertical, 6)
+            .background(.bar).accessibilityHidden(true)
+        }
+        .onAppear { proxy.scrollTo(months.last, anchor: .bottom) }
+        .accessibilityIdentifier("screen.calendar")
       }
-      ForEach(bw.suffix(30).reversed(), id: \.d) { p in
-        LabeledContent(LogView.day(p.d), value: "\(Labels.num(.num(p.w))) \(unit)").monospacedDigit()
+      .navigationTitle("Calendar")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close").accessibilityIdentifier("calendar-close")
+        }
       }
-      if bw.isEmpty { Text("No weigh-ins yet.").foregroundStyle(.secondary) }
+      .navigationDestination(item: $picked) { iso in DayWorkouts(iso: iso) { dismiss() } }
     }
-    .listStyle(.plain)
-    .accessibilityIdentifier("screen.stats")
-    .navigationTitle("Body weight")
-    .navigationBarTitleDisplayMode(.inline)
-    .safeAreaInset(edge: .bottom) {
-      Button("Log weigh-in") { weighIn = true }.buttonStyle(PrimaryButton()).padding().accessibilityIdentifier("log-weighin")
+  }
+
+  @ViewBuilder private func day(_ d: Today.Day) -> some View {
+    let label = Text(d.letter).font(.body.monospacedDigit().weight(d.trained ? .semibold : .regular))
+      .frame(width: 40, height: 40)
+    if d.trained {
+      Button { picked = d.iso } label: {
+        label.foregroundStyle(Theme.onGo)
+          .background(Circle().fill(Theme.go))
+          .frame(maxWidth: .infinity, minHeight: 44)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("\(LogView.day(d.iso)), trained")
+      .accessibilityIdentifier("day-\(d.iso)")
+    } else {
+      label.foregroundStyle(d.iso == Dates.todayISO() ? Theme.accent : .primary)   // monthDays marks the day it was given (the 1st).frame(maxWidth: .infinity, minHeight: 44)
+        .accessibilityLabel(LogView.day(d.iso))
     }
-    .sheet(isPresented: $weighIn) { WeighInSheet() }
+  }
+}
+
+/// The workouts of one calendar day, newest first (in the calendar's sheet, so ✕ closes it from here too).
+private struct DayWorkouts: View {
+  @Environment(GymStore.self) private var store
+  let iso: String
+  let dismissSheet: () -> Void
+  var body: some View {
+    List { ForEach(Stats.workoutsOn(store.S, iso), id: \.self) { WorkoutCardLink(w: $0) } }
+      .listStyle(.plain)
+      .navigationTitle(LogView.day(iso))
+      .navigationBarTitleDisplayMode(.inline)
+      .accessibilityIdentifier("screen.day")
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button { dismissSheet() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close").accessibilityIdentifier("calendar-close")
+        }
+      }
   }
 }
 
@@ -118,54 +223,6 @@ private struct StrengthRow: View {
         .chartXAxis(.hidden).chartYAxis(.hidden).chartYScale(domain: .automatic(includesZero: false))
         .frame(width: 90, height: 36).accessibilityHidden(true)
       }
-    }
-    .frame(minHeight: 44)
-  }
-}
-
-/// Today's body weight (one a day: a second one today replaces the first, as on the web).
-private struct WeighInSheet: View {
-  @Environment(GymStore.self) private var store
-  @Environment(\.dismiss) private var dismiss
-  @State private var w: Double = .nan
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          NumberField(value: w, unit: store.doc.unit, step: 0.1, id: "weighin", live: true) { w = $0 ?? .nan }
-            .frame(maxWidth: .infinity)
-        } footer: { Text("Today, \(LogView.day(Dates.todayISO())).") }
-      }
-      .navigationTitle("Weigh-in")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Save") {
-            store.apply([Stats.weighInOp(Dates.todayISO(), (w * 10).rounded() / 10, now: Date().timeIntervalSince1970 * 1000)])
-            dismiss()
-          }
-          .disabled(!(w > 0)).accessibilityIdentifier("weighin-save")
-        }
-      }
-      .onAppear { if w.isNaN { w = Stats.bodyweight(store.S).last?.w ?? .nan } }
-    }
-    .presentationDetents([.medium])
-  }
-}
-
-private struct HistoryRow: View {
-  @Environment(GymStore.self) private var store
-  let w: JSON
-  var body: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      HStack {
-        Text(JS.string(w["name"]).isEmpty ? "Workout" : JS.string(w["name"])).font(.headline)
-        if !JS.arrayOf(w["prs"]).isEmpty { Text("record").font(.subheadline).foregroundStyle(.secondary) }
-      }
-      Text([History.workoutDay(w).map(LogView.day), Today.sessionLine(w)].compactMap { $0 }.joined(separator: " · "))
-        .font(.subheadline).foregroundStyle(.secondary)
     }
     .frame(minHeight: 44)
   }

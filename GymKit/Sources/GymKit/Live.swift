@@ -54,6 +54,17 @@ public enum Live {
   }
 
   /// One more set like the last (a timed per-side exercise adds an L and an R hold).
+  /// An exercise added to the running workout (the first one of an empty workout): set up as a freestyle exercise is
+  /// on the web (its last session's sets and numbers, else the defaults), no routine of its own.
+  public static func addExercise(_ S: JSON, _ A: Obj, _ exId: JSON) -> Obj {
+    var cfg = History.defaultConfig(exId, nil, S); cfg["id"] = exId
+    var entry: Obj = ["id": exId]
+    for (k, v) in Session.buildPlannedEntry(S, .object(History.freestyleConfig(S, .object(cfg))), nil) { entry[k] = v }
+    var a = A
+    a["entries"] = .array(entries(A) + [.object(entry)])
+    return a
+  }
+
   public static func addSet(_ A: Obj, _ idx: Int) -> Obj {
     withEntry(A, idx) { e in
       var sets = JS.arrayOf(e["sets"])

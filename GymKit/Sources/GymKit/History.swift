@@ -266,6 +266,64 @@ public enum History {
     return nil
   }
 
+  /// The workout's Previous column, one label per row of today's `entry` (nil: nothing to show, a "—").
+  /// The reference is the most recent earlier workout, by time not array order, holding completed working sets of
+  /// this exercise logged the same way, in any routine (unlike `lastEntryFor`, which prefers the routine for
+  /// progression and drops warm-ups). For a session in the past (`editingWorkoutId` / `backfill.replaceId`, or simply
+  /// an earlier `start`), that workout and everything at or after its start are out. The k-th warm-up pairs with that
+  /// session's k-th warm-up and the k-th working set with its k-th working set; a set not done then stays a gap.
+  /// Only today's row kinds are read, never its numbers, so typing, ticking or adding a set leaves it as it was.
+  public static func previousLabels(_ S: JSON?, _ entry: JSON, active: JSON?, locale: Locale = Labels.posix) -> [String?] {
+    let exId = entry["id"]
+    let mode = modeOf(entryCfg(entry))
+    let cutoff = workoutAt(active)
+    let skip = [active["editingWorkoutId"], active["backfill"]["replaceId"]].compactMap { $0 }.filter(JS.truthy)
+    var best: (at: Double, warm: [JSON], work: [JSON], target: JSON)?
+    for w in JS.arrayOf(S["workouts"]) {
+      let at = workoutAt(w)
+      guard at.isFinite, !(cutoff.isFinite && at >= cutoff), !skip.contains(where: { $0 == w["id"] }) else { continue }
+      if let b = best, at < b.at { continue }
+      let es = JS.arrayOf(w["entries"]).filter { $0["id"] == exId && modeOf(entryCfg($0)) == mode }
+      let rows = es.flatMap { JS.arrayOf($0["sets"]) }
+      let work = rows.filter { !WorkoutModel.isWarmupRow($0) }
+      guard work.contains(where: WorkoutModel.hasCompletedWork) else { continue }
+      best = (at, rows.filter(WorkoutModel.isWarmupRow), work, entryCfg(es[0]))
+    }
+    let today = JS.arrayOf(entry["sets"])
+    let unit = S["unit"]?.string ?? "kg"
+    return today.indices.map { i in
+      guard let b = best else { return nil }
+      let warm = WorkoutModel.isWarmupRow(today[i])
+      let k = today.prefix(i).filter { WorkoutModel.isWarmupRow($0) == warm }.count
+      let pool = warm ? b.warm : b.work
+      guard k < pool.count, WorkoutModel.hasCompletedWork(pool[k]) else { return nil }
+      return previousText(pool[k], b.target, unit: unit, speedUnit: Labels.speedUnitOf(S), locale: locale) + (warm ? " (W)" : "")
+    }
+  }
+
+  /// One logged set as the Previous column writes it: "62.5 kg × 6", "BW × 12", "+10 kg × 12", "20 kg each × 8",
+  /// "L 10 kg × 8 · R —". Drop sets, rest-pause, timed and cardio sets keep the web's own line (Labels.setLabel).
+  public static func previousText(_ row: JSON, _ cfg: JSON, unit: String, speedUnit: String, locale: Locale) -> String {
+    let n = { (v: JSON?) in Labels.local(JS.number(v), locale) }
+    let plain = { (r: JSON) in WorkoutModel.dropsOf(r).isEmpty && WorkoutModel.clustersOf(r).isEmpty }
+    guard modeOf(cfg) == "reps", plain(row), WorkoutModel.isSideSet(row) ? ["L", "R"].allSatisfy({ plain(row["sides"][$0] ?? .null) }) : true else {
+      return Labels.setLabel(cfg["id"], row, cfg, speedUnit: speedUnit)
+    }
+    let meaning = Dumbbells.dbLoadOf(cfg["dbLoad"]).flatMap { ["each", "total"].contains($0) ? " \($0)" : nil } ?? ""
+    let one = { (s: JSON?) -> String in
+      let reps = n(s["r"])
+      if isBw(cfg) { return JS.gt(s["w"], 0) ? "+\(n(s["w"])) \(unit) × \(reps)" : "BW × \(reps)" }
+      return "\(n(s["w"])) \(unit)\(Exercises.isAssisted(cfg) ? " assist" : meaning) × \(reps)"
+    }
+    if WorkoutModel.isSideSet(row) {
+      return ["L", "R"].map { k in "\(k) " + (row["sides"][k]["done"] == .bool(true) ? one(row["sides"][k]) : "—") }.joined(separator: " · ")
+    }
+    return one(row)
+  }
+
+  /// An entry's settings with its exercise id, as the workout screen reads them.
+  static func entryCfg(_ e: JSON) -> JSON { var c = JS.objectOf(e["target"]); c["id"] = e["id"]; return .object(c) }
+
   public static let noteMax = 500
 
   /// The newest pinned session note for this exercise: `{ note, d }`, or nil.

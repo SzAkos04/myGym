@@ -204,6 +204,7 @@ final class GymStore {
     setActive(Live.setSideField(a, idx, i, side, field, v.map(JSON.num) ?? .null))
   }
 
+  func addExercise(_ id: JSON) { if let a = active { setActive(Live.addExercise(S, a, id)) } }
   func addSet(_ idx: Int) { if let a = active { setActive(Live.addSet(a, idx)) } }
   func addWarmup(_ idx: Int) { if let a = active { setActive(Live.addWarmup(S, a, idx)) } }
   func makeWarmup(_ idx: Int, _ i: Int) { if let a = active { setActive(Live.makeWarmup(a, idx, i)) } }

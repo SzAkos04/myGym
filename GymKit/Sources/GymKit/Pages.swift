@@ -86,6 +86,47 @@ public enum Library {
 
 /// The Stats screen's numbers.
 public enum Stats {
+  /// A history card's table: each exercise once, in order, with its working sets done and its best set (the heaviest,
+  /// then the most reps at that weight), written as the Previous column writes a set.
+  public struct CardLine: Equatable, Sendable { public let id: JSON; public let sets: Int; public let best: String? }
+  public static func cardLines(_ w: JSON, S: JSON, locale: Locale) -> [CardLine] {
+    let entries = JS.arrayOf(w["entries"])
+    var order: [JSON] = []
+    for e in entries where !order.contains(e["id"] ?? .null) { order.append(e["id"] ?? .null) }
+    return order.map { id in
+      let es = entries.filter { $0["id"] == id }
+      let rows = es.flatMap { e in JS.arrayOf(e["sets"]).filter { !WorkoutModel.isWarmupRow($0) && WorkoutModel.hasCompletedWork($0) }.map { (e, $0) } }
+      let top = rows.max { a, b in
+        let (wa, wb) = (JS.number(a.1["w"]), JS.number(b.1["w"]))
+        return wa != wb ? wa < wb : JS.number(a.1["r"]) < JS.number(b.1["r"])
+      }
+      let best = top.map { History.previousText($0.1, History.entryCfg($0.0), unit: S["unit"]?.string ?? "kg", speedUnit: Labels.speedUnitOf(S), locale: locale) }
+      return CardLine(id: id, sets: rows.count, best: best)
+    }
+  }
+
+  /// The workouts of a local calendar day, newest first.
+  public static func workoutsOn(_ S: JSON?, _ iso: String) -> [JSON] {
+    JS.arrayOf(S["workouts"]).filter { History.workoutDay($0) == iso }.sorted { History.workoutAt($0) > History.workoutAt($1) }
+  }
+  /// "yyyy-mm" of every month from the first workout's to `through`'s, oldest first (just that month without workouts).
+  public static func months(_ S: JSON?, through iso: String) -> [String] {
+    let end = String(iso.prefix(7))
+    var m = JS.arrayOf(S["workouts"]).compactMap { History.workoutDay($0).map { String($0.prefix(7)) } }.min() ?? end
+    var out: [String] = []
+    while m <= end, out.count < 1200 {
+      out.append(m)
+      let y = Int(m.prefix(4)) ?? 0, mo = Int(m.suffix(2)) ?? 1
+      m = mo == 12 ? String(format: "%04d-01", y + 1) : String(format: "%04d-%02d", y, mo + 1)
+    }
+    return out
+  }
+  /// The day a routine was last trained, by time (an import can leave workouts out of order).
+  public static func lastPerformed(_ S: JSON?, _ rid: JSON) -> String? {
+    JS.arrayOf(S["workouts"]).filter { w in Rotation.routineIdsOf(w).contains(rid) || JS.arrayOf(w["entries"]).contains { $0["rid"] == rid } }
+      .max { History.workoutAt($0) < History.workoutAt($1) }.flatMap(History.workoutDay)
+  }
+
   public struct Week: Equatable, Sendable { public let start: String; public let workouts: Int; public let volume: Double; public let minutes: Double }
 
   /// The last `count` weeks up to the one holding `iso`, oldest first, each starting on the profile's first day.
@@ -126,18 +167,6 @@ public enum Stats {
     let s = volumeScale(unit); return "\(Labels.num(.num(v / s.divisor))) \(s.label)"
   }
 
-  /// Weigh-ins, oldest first: (day, weight).
-  public static func bodyweight(_ S: JSON?) -> [(d: String, w: Double)] {
-    JS.arrayOf(S["bodyweight"]).compactMap { e in
-      guard let d = e["d"]?.string, JS.number(e["w"]) > 0 else { return nil }
-      return (d, JS.number(e["w"]))
-    }.sorted { $0.d < $1.d }
-  }
-
-  /// A weigh-in as the web writes one (sheets.jsx): one a day, with when it was entered.
-  public static func weighInOp(_ iso: String, _ w: Double, now: Double) -> JSON {
-    Sync.upsertOp("bodyweight", .object(["d": .string(iso), "w": .num(w), "t": .num(now)]))
-  }
 }
 
 /// The Plan screen: the week and the routines.
@@ -187,4 +216,19 @@ public struct RoutineDraft: Equatable, Sendable {
   public init(base: Obj?, id: String) { self.base = base; draft = base ?? ["id": .string(id)] }
   /// What Save sends: a new routine added, or only the fields edited (Sync.routineSaveOp).
   public var saveOp: JSON { Sync.routineSaveOp(original: base.map(JSON.object), edited: .object(draft)) }
+
+  /// The web's routine editor stepper (RoutineEdit.jsx MAX_ROUTINE_SETS): 1 to 20 working sets.
+  public static let maxSets = 20
+  /// An exercise's working sets as the editor shows them: its count, one when it has none.
+  public static func workingSets(_ cfg: JSON) -> Int { Swift.min(maxSets, Swift.max(1, Int(JS.number(cfg["sets"]).isFinite ? JS.number(cfg["sets"]) : 1))) }
+  /// The working sets of the exercise at `i` in this routine only, kept between 1 and `maxSets`.
+  public mutating func setSets(_ i: Int, _ n: Int) { Self.setSets(&draft, i, n) }
+  public static func setSets(_ routine: inout Obj, _ i: Int, _ n: Int) {
+    var ex = JS.arrayOf(routine["ex"])
+    guard i >= 0, i < ex.count else { return }
+    var cfg = JS.objectOf(ex[i])
+    cfg["sets"] = .num(Double(Swift.min(maxSets, Swift.max(1, n))))
+    ex[i] = .object(cfg)
+    routine["ex"] = .array(ex)
+  }
 }

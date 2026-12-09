@@ -59,13 +59,6 @@ import Testing
     #expect(bench.delta > 0)
   }
 
-  @Test func bodyweightTrendIsTheLastWeeksChange() throws {
-    let bw = try #require(Today.bodyweightTrend(S, "2026-11-24", weeks: 4))
-    #expect(bw.now == 78.8)
-    #expect(abs(bw.delta - (78.8 - 79.4)) < 1e-9)      // from the first weigh-in inside the four weeks
-    #expect(Today.bodyweightTrend(.object([:]), "2026-11-24", weeks: 4) == nil)
-  }
-
   @Test func theMonthGridMarksTrainingDaysAndStartsOnTheWeeksFirstDay() {
     let m = Today.monthDays(S, "2026-11-24")
     #expect(m.days.count == 30 && m.days.first?.iso == "2026-11-01")

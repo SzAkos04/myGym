@@ -15,15 +15,16 @@ public struct Launch: Sendable {
   }
 }
 
-/// The tab bar: three places (myGym docs/dev/REDESIGN.md, rule 7). A running workout is a page over them, not a tab;
-/// Settings sits behind a word on Today; the exercise library is reached from Plan and from every exercise.
+/// The tab bar: three places (myGym docs/dev/REDESIGN.md, rule 7), in Strong's order: History, Workout (start one),
+/// Plan. A running workout is a page over them, not a tab; Settings sits behind a word on Workout; the exercise
+/// library is reached from Plan, from every exercise and from the pickers.
 public enum AppTab: String, CaseIterable, Sendable {
-  case today, log, plan
+  case log, today, plan
 
   public var title: String {
     switch self {
-    case .today: "Today"
-    case .log: "Log"
+    case .today: "Workout"
+    case .log: "History"
     case .plan: "Plan"
     }
   }
@@ -31,8 +32,8 @@ public enum AppTab: String, CaseIterable, Sendable {
   /// SF Symbol name.
   public var symbol: String {
     switch self {
-    case .today: "checklist"
-    case .log: "book.closed"
+    case .today: "plus.circle"
+    case .log: "clock"
     case .plan: "calendar"
     }
   }

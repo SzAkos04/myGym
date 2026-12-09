@@ -22,6 +22,19 @@ public enum Labels {
     return f.string(from: NSNumber(value: x)) ?? JS.string(.num(x))
   }
 
+  /// The English the app writes in, whatever the phone's region: "17.5".
+  public static let posix = Locale(identifier: "en_US_POSIX")
+  /// A typed or shown number in the phone's own decimal mark ("17,5" in Hungarian), up to two decimals, no grouping.
+  public static func local(_ v: Double, _ locale: Locale) -> String {
+    guard v.isFinite else { return "" }
+    let f = NumberFormatter()
+    f.locale = locale
+    f.numberStyle = .decimal
+    f.usesGroupingSeparator = false
+    f.maximumFractionDigits = 2
+    return f.string(from: NSNumber(value: v)) ?? String(v)
+  }
+
   public static func speedUnitOf(_ S: JSON?) -> String {
     if let u = S["speedUnit"]?.string, u == "mph" || u == "kmh" { return u }
     return S["unit"] == .string("lb") ? "mph" : "kmh"

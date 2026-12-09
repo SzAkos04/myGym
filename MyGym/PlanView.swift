@@ -116,7 +116,8 @@ private struct DaySheet: View {
   }
 }
 
-/// A routine: its name and exercises, each with its sets, reps, weight and progression. Edits are a draft until Save.
+/// A routine: its name and exercises, each with its working sets beside it (− and +) and, a tap away, its reps, weight
+/// and progression. Edits are a draft until Save; Cancel drops them.
 struct RoutineEditor: View {
   @Environment(GymStore.self) private var store
   @Environment(\.dismiss) private var dismiss
@@ -125,6 +126,7 @@ struct RoutineEditor: View {
   @State private var editing: Int?
   @State private var adding = false
   @State private var confirmLeave = false
+  @Environment(\.dynamicTypeSize) private var dynamicType
 
   var body: some View {
     let saved = store.routines.first { JS.string($0["id"]) == id }?.object
@@ -137,21 +139,33 @@ struct RoutineEditor: View {
       }
       Section {
         ForEach(Array(JS.arrayOf(d["ex"]).enumerated()), id: \.offset) { i, cfg in
-          Button { editing = i } label: {
-            VStack(alignment: .leading, spacing: 2) {
-              Text(Today.exerciseName(cfg["id"])).foregroundStyle(.primary)
-              Text(Self.line(cfg, unit: store.doc.unit)).font(.subheadline).foregroundStyle(.secondary)
+          let row = HStack(spacing: 8) {
+            Button { editing = i } label: {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(Today.exerciseName(cfg["id"])).foregroundStyle(.primary)
+                Text(Self.line(cfg, unit: store.doc.unit)).font(.subheadline).foregroundStyle(.secondary)
+              }
+              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("routine-ex-\(i)")
+            // A pyramid's sets are its own list of targets: those stay in its settings.
+            if !Pyramid.isPyramid(cfg) {
+              SetCount(n: RoutineDraft.workingSets(cfg), name: Today.exerciseName(cfg["id"]), id: "routine-sets-\(i)") { n in
+                edit { RoutineDraft.setSets(&$0, i, n) }
+              }
+            }
           }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("routine-ex-\(i)")
+          // At the largest text sizes the count goes under the name, so neither is squeezed to a sliver.
+          if dynamicType.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) { row }
+          } else { row }
         }
         .onMove { from, to in edit { var ex = JS.arrayOf($0["ex"]); ex.move(fromOffsets: from, toOffset: to); $0["ex"] = .array(History.cleanupSg(ex)) } }
         .onDelete { set in edit { var ex = JS.arrayOf($0["ex"]); ex.remove(atOffsets: set); $0["ex"] = .array(History.cleanupSg(ex)) } }
         Button("Add exercise") { adding = true }.frame(minHeight: 44)
           .accessibilityIdentifier("add-exercise")
-      } header: { Text("Exercises") } footer: { Text("Tap one to set its sets, reps, weight and progression; swipe to remove; Edit to reorder.") }
+      } header: { Text("Exercises") } footer: { Text("− and + set the working sets for this routine only. Tap an exercise for its reps, weight and progression; swipe to remove; Edit to reorder.") }
     }
     .navigationTitle(JS.string(d["name"]).isEmpty ? "Routine" : JS.string(d["name"]))
     .navigationBarTitleDisplayMode(.inline)
@@ -300,5 +314,32 @@ struct ExerciseConfigSheet: View {
       }
       .frame(width: 150)
     }
+  }
+}
+
+/// "3 sets" between − and +, 44 points each: the working sets of one exercise in one routine.
+private struct SetCount: View {
+  let n: Int
+  let name: String
+  let id: String
+  let change: (Int) -> Void
+
+  var body: some View {
+    HStack(spacing: 0) {
+      Button { change(n - 1) } label: { Image(systemName: "minus").frame(width: 44, height: 44).contentShape(Rectangle()) }
+        .disabled(n <= 1)
+        .accessibilityLabel("Fewer sets, \(name)").accessibilityValue(n == 1 ? "1 set" : "\(n) sets").accessibilityIdentifier("\(id)-minus")
+      Text(n == 1 ? "1 set" : "\(n) sets")
+        .font(.subheadline.monospacedDigit()).lineLimit(1).fixedSize()
+        .accessibilityHidden(true)   // read from the group below: alone, in a swipeable row, the audit took it for a tiny target
+      Button { change(n + 1) } label: { Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle()) }
+        .disabled(n >= RoutineDraft.maxSets)
+        .accessibilityLabel("More sets, \(name)").accessibilityValue(n == 1 ? "1 set" : "\(n) sets").accessibilityIdentifier("\(id)-plus")
+    }
+    .buttonStyle(.borderless)
+    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(n == 1 ? "1 set" : "\(n) sets")
+    .accessibilityIdentifier(id)
   }
 }

@@ -86,15 +86,6 @@ extension Today {
     return out
   }
 
-  /// The weigh-ins of the last `weeks`: the latest and its change since the first of them.
-  public static func bodyweightTrend(_ S: JSON?, _ iso: String, weeks: Int) -> Trend? {
-    guard let from = daysBefore(iso, weeks * 7) else { return nil }
-    let pts = JS.arrayOf(S["bodyweight"]).filter { ($0["d"]?.string ?? "") >= from && ($0["d"]?.string ?? "") <= iso && JS.number($0["w"]) > 0 }
-      .sorted { JS.string($0["d"]) < JS.string($1["d"]) }.map { JS.number($0["w"]) }
-    guard let last = pts.last else { return nil }
-    return Trend(id: "bodyweight", now: last, delta: last - pts.first!, points: pts)
-  }
-
   /// Every day of `iso`'s month, and how many empty cells come before the 1st in a week that starts on S.weekStart.
   public static func monthDays(_ S: JSON?, _ iso: String) -> (offset: Int, days: [Day]) {
     guard let day = Dates.noon(iso), let range = Dates.calendar.range(of: .day, in: .month, for: day),

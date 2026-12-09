@@ -396,7 +396,7 @@ import Testing
     let w = World()
     w.server.setDoc(S.A, Self.doc(rev: 3, ["unit": .string("kg")]))
     let s = try await w.paired(S.A)
-    await Self.editOffline(s, w, [Stats.weighInOp("2026-11-25", 80, now: 1)])
+    await Self.editOffline(s, w, [AuditFixTests.queuedWeighIn("2026-11-25", 80, now: 1)])
     await Self.finishOffline(s, w)
     var raw = s.doc.raw; raw["active"] = DemoData.active; s.commit(raw)        // and one running when the web switches
     // meanwhile the web switches the profile to lb (units.js converts what it has)

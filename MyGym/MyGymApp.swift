@@ -23,6 +23,11 @@ enum Theme {
   static let accent = Color(UIColor { $0.userInterfaceStyle == .dark
     ? UIColor(red: 1, green: 0x8a / 255, blue: 0x5c / 255, alpha: 1)
     : UIColor(red: 0xa8 / 255, green: 0x36 / 255, blue: 0x0a / 255, alpha: 1) })
+  /// Finish: green, dark enough for white text in light mode, bright with black text in dark mode.
+  static let go = Color(UIColor { $0.userInterfaceStyle == .dark
+    ? UIColor(red: 0x30 / 255, green: 0xd1 / 255, blue: 0x58 / 255, alpha: 1)
+    : UIColor(red: 0x1b / 255, green: 0x6e / 255, blue: 0x2e / 255, alpha: 1) })
+  static let onGo = Color(UIColor { $0.userInterfaceStyle == .dark ? .black : .white })
   /// Text on the accent: black on the light orange of dark mode, white on the dark orange of light mode (the web's --on-acc).
   static let onAccent = Color(UIColor { $0.userInterfaceStyle == .dark ? .black : .white })
 }

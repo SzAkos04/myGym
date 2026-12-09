@@ -10,17 +10,22 @@ import Testing
     ["id": .string("w1"), "d": .string("2026-11-25"), "start": .num(1), "end": .num(2), "vol": .num(w * 5),
      "entries": .array([.object(["id": .string("0025"), "sets": .array([.object(["w": .num(w), "r": .num(5), "done": .bool(true)])])])])]
   }
+  /// A weigh-in as the app used to queue it (one a day, with when it was entered). The app writes none now, but one
+  /// queued before the update, or kept in an old operation log, must still replay and reach the server.
+  static func queuedWeighIn(_ iso: String, _ w: Double, now: Double) -> JSON {
+    Sync.upsertOp("bodyweight", .object(["d": .string(iso), "w": .num(w), "t": .num(now)]))
+  }
   static func firstSet(_ w: JSON?) -> JSON? { JS.arrayOf(JS.arrayOf(w?["entries"]).first?["sets"]).first?["w"] }
 
   // MARK: 8. weights written in one unit, arriving at a profile switched to the other
 
   @Test func bug08_aWeighInKeepsItsBodyWeightAcrossAUnitSwitch() {
-    let inKg = Self.kg(Stats.weighInOp("2026-11-25", 80, now: 1))
+    let inKg = Self.kg(AuditFixTests.queuedWeighIn("2026-11-25", 80, now: 1))
     let lbDoc: Obj = ["unit": .string("lb"), "bodyweight": .array([])]
     let out = Sync.replay([inKg], onto: lbDoc)
     #expect(JS.arrayOf(out["bodyweight"]).first?["w"] == .num(176.4), "units.js convertBodyWeight: to the tenth")
     #expect(Sync.replay([inKg, inKg], onto: lbDoc) == out, "played again: the same")
-    let inLb = Self.lb(Stats.weighInOp("2026-11-25", 176.4, now: 1))
+    let inLb = Self.lb(AuditFixTests.queuedWeighIn("2026-11-25", 176.4, now: 1))
     #expect(JS.arrayOf(Sync.replay([inLb], onto: ["unit": .string("kg")])["bodyweight"]).first?["w"] == .num(80))
     #expect(JS.arrayOf(Sync.replay([inLb], onto: [:])["bodyweight"]).first?["w"] == .num(80), "no unit is kg")
   }
@@ -49,7 +54,7 @@ import Testing
   }
 
   @Test func bug08_anOperationFromBeforeUnitsWereNotedIsTakenAsItIs() {
-    let old = Stats.weighInOp("2026-11-25", 80, now: 1)
+    let old = AuditFixTests.queuedWeighIn("2026-11-25", 80, now: 1)
     #expect(JS.arrayOf(Sync.replay([old], onto: ["unit": .string("lb")])["bodyweight"]).first?["w"] == .num(80))
   }
 

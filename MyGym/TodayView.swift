@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Today: what is planned, with the numbers it is set to, and one Start. Then the last workout and the other routines.
+/// Start Workout: an empty workout first, then today's plan with its numbers, then every routine as a template card
+/// (its exercises and when it was last done), two to a row where they fit. A running workout is one Resume away.
 struct TodayView: View {
   @Environment(GymStore.self) private var store
   @Binding var workoutShown: Bool
@@ -13,6 +14,9 @@ struct TodayView: View {
   @State private var starting: JSON?
   /// How many of today's exercises the list shows before "Show all".
   @State private var showAll = false
+  @State private var newRoutine: String?
+  @State private var opened: String?
+  @Environment(\.dynamicTypeSize) private var dynamicType
 
   var body: some View {
     let iso = Dates.todayISO()
@@ -47,7 +51,13 @@ struct TodayView: View {
           Button("Resume") { workoutShown = true }.buttonStyle(PrimaryButton()).accessibilityIdentifier("resume")
             .listRowSeparator(.hidden)
         }
-      } else if !todays.isEmpty {
+      } else {
+        Section {
+          Button("Start an Empty Workout") { start([]) }.buttonStyle(PrimaryButton()).accessibilityIdentifier("quick-start")
+            .listRowSeparator(.hidden)
+        } header: { Text("Quick Start").font(.headline).foregroundStyle(Color(.label)).textCase(nil) }
+      }
+      if store.active == nil && !todays.isEmpty {
         let exercises = todays.flatMap { r in JS.arrayOf(r["ex"]).map { (r, $0) } }
         Section {
           Text(Session.deriveSessionName(todays.map { JS.string($0["name"]) }) ?? "Workout").font(.title.weight(.bold))
@@ -74,44 +84,33 @@ struct TodayView: View {
           Button("Import a backup") { importing = true }.frame(minHeight: 44).accessibilityIdentifier("import-backup")
           Button("Try with demo data") { try? store.loadDemo() }.frame(minHeight: 44).accessibilityIdentifier("load-demo")
         } header: { Text("Get started") }
-      } else if store.routines.isEmpty {
-        Section { Text("No routines yet. Make one in Plan.").foregroundStyle(.secondary).accessibilityIdentifier("no-routines") }
-      } else {
-        Section { Text("Rest day.").foregroundStyle(.secondary) }
       }
 
-      if let last = Today.lastSession(store.S, iso) {
-        Section("Last workout") {
-          VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline) {
-              Text(last.name)
-              Spacer()
-              Text(last.daysAgo == 0 ? "today" : last.daysAgo == 1 ? "yesterday" : "\(last.daysAgo) days ago").foregroundStyle(.secondary)
-            }
-            Text([last.mins > 0 ? "\(last.mins) min" : nil, Stats.volumeText(last.volume, unit: store.doc.unit),
-                  last.records > 0 ? "\(last.records) \(last.records == 1 ? "record" : "records")" : nil].compactMap { $0 }.joined(separator: " · "))
-              .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-          }
-          .frame(minHeight: 44)
-        }
-      }
-
-      let others = store.routines.filter { r in !today.contains(r["id"] ?? .null) }
-      if !others.isEmpty && store.active == nil {
-        Section(todays.isEmpty ? "Routines" : "Other routines") {
-          ForEach(Array(others.enumerated()), id: \.offset) { _, r in
-            Button { starting = r } label: {
-              HStack {
-                Text(JS.string(r["name"])).foregroundStyle(.primary)
-                Spacer()
-                Text("\(JS.arrayOf(r["ex"]).count) exercises").font(.subheadline).foregroundStyle(.secondary)
+      if store.active == nil {
+        Section {
+          if store.routines.isEmpty {
+            Text("No templates yet. Make one with + Template.").foregroundStyle(.secondary).accessibilityIdentifier("no-routines")
+          } else {
+            let columns = dynamicType.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.flexible(), spacing: 12), GridItem(.flexible())]
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+              ForEach(Array(store.routines.enumerated()), id: \.offset) { _, r in
+                Button { starting = r } label: { TemplateCard(routine: r, last: Stats.lastPerformed(store.S, r["id"] ?? .null)) }
+                  .buttonStyle(.plain)
+                  .accessibilityLabel("Start \(JS.string(r["name"]))")
+                  .accessibilityIdentifier("start-\(JS.string(r["id"]))")
+                  .contextMenu { Button("Edit template", systemImage: "pencil") { opened = JS.string(r["id"]) } }
               }
-              .frame(minHeight: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Start \(JS.string(r["name"]))")
-            .accessibilityIdentifier("start-\(JS.string(r["id"]))")
+            .listRowSeparator(.hidden)
           }
+        } header: {
+          HStack {
+            Text("Templates").font(.title2.weight(.bold)).foregroundStyle(Color(.label))
+            Spacer()
+            Button { newRoutine = "" } label: { Label("Template", systemImage: "plus").font(.subheadline.weight(.semibold)).labelStyle(TapTarget()) }
+              .foregroundStyle(Theme.accent).accessibilityLabel("New template").accessibilityIdentifier("new-template")
+          }
+          .textCase(nil)
         }
       }
     }
@@ -122,7 +121,18 @@ struct TodayView: View {
     .sheet(isPresented: $showSync) { SyncView() }
     .sheet(isPresented: $showSettings) { SettingsView(importBackup: { showSettings = false; importing = true }) }
     .accessibilityIdentifier("screen.home")
-    .navigationTitle("Today")
+    .navigationTitle("Start Workout")
+    .navigationDestination(item: $opened) { RoutineEditor(id: $0) }
+    .alert("New template", isPresented: Binding(get: { newRoutine != nil }, set: { if !$0 { newRoutine = nil } })) {
+      TextField("Name", text: Binding(get: { newRoutine ?? "" }, set: { newRoutine = $0 }))
+      Button("Create") {
+        let name = (newRoutine ?? "").trimmingCharacters(in: .whitespaces)
+        let id = Plan.uid()
+        store.apply([Sync.upsertOp("routines", .object(["id": .string(id), "name": .string(name.isEmpty ? "Routine" : name), "ex": .array([])]))])
+        opened = id
+      }
+      Button("Cancel", role: .cancel) {}
+    }
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Button("Settings") { showSettings = true }.accessibilityIdentifier("menu-settings")
@@ -146,7 +156,7 @@ struct TodayView: View {
         if let d = replacing { do { try store.importBackup(d, replace: true) } catch { importError = "That file is not a myGym backup." } }
         replacing = nil
       }
-    } message: { Text("Every workout, routine and weigh-in on this phone is replaced by the backup's.") }
+    } message: { Text("Every workout and routine on this phone is replaced by the backup's.") }
     .alert("Could not import", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
       Button("OK") { importError = nil }
     } message: { Text(importError ?? "") }
@@ -154,6 +164,29 @@ struct TodayView: View {
 
   private func routine(_ id: JSON) -> JSON? { store.routines.first { $0["id"] == id } }
   private func start(_ ids: [JSON]) { store.start(ids); workoutShown = true }
+}
+
+/// A routine as a card: its name, the first exercises, and the day it was last done.
+private struct TemplateCard: View {
+  let routine: JSON
+  let last: String?
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(JS.string(routine["name"])).font(.headline).foregroundStyle(.primary).lineLimit(2)
+      let names = JS.arrayOf(routine["ex"]).map { Today.exerciseName($0["id"]) }
+      Text(names.isEmpty ? "No exercises yet" : names.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+      Spacer(minLength: 0)
+      if let last, let d = Dates.noon(last) {
+        Label(d.formatted(.dateTime.year().month(.abbreviated).day()), systemImage: "clock")
+          .font(.footnote).foregroundStyle(.secondary)
+      }
+    }
+    .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
+    .padding(12)
+    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 0.5))
+    .contentShape(RoundedRectangle(cornerRadius: 12))
+  }
 }
 
 /// "Synced 2 min ago", "Syncing…", "Offline: …", "Signed out", "Not connected to a server": one line of words, in red
