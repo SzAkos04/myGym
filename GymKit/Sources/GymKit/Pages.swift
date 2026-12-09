@@ -30,6 +30,13 @@ public enum Library {
     }
   }
 
+  /// The hash of an exercise's uploaded picture (customEx media), or of its small poster (the picture itself when it
+  /// has none): what `GymStore.uploadedMedia` fetches.
+  public static func pictureHash(_ ex: JSON?, poster: Bool = false) -> String? {
+    let m = ex?["media"]
+    return (poster ? m?["poster"]?["hash"]?.string : nil) ?? m?["hash"]?.string
+  }
+
   static func fold(_ s: String) -> String { s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .init(identifier: "en")) }
   static func words(_ s: String) -> [String] { fold(s).split { !$0.isLetter && !$0.isNumber }.map(String.init) }
 

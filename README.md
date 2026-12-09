@@ -5,7 +5,7 @@ Working rules: [CLAUDE.md](CLAUDE.md).
 
 ## Try it
 
-**Simulator** (Xcode 27): open `MyGym.xcodeproj`, pick a simulator, Run. On the empty Home choose
+**Simulator** (Xcode 27): open `MyGym.xcodeproj`, pick a simulator, Run. On the empty Today screen choose
 *Try with demo data* (the web's demo profile) or *Import a backup* (the web app's Settings → Export backup
 (JSON), saved to Files). Demo mode without touching saved data: scheme → Run → Arguments → Environment
 `MYGYM_DEMO=1`.
@@ -15,7 +15,7 @@ Working rules: [CLAUDE.md](CLAUDE.md).
     scripts/renew-on-iphone.sh --force          # build, sign and install
     scripts/install-renew-schedule.sh           # optional: re-sign twice a day before the 7 days run out
 
-**Sync with your myGym server:** Home → ⋯ → *Connect to your server*, the address you open the web app at and the
+**Sync with your myGym server:** Today → Settings → *Connect to your server*, the address you open the web app at and the
 code from the web app's Settings → *Pair the mobile app*. Workouts saved on the phone go up as soon as it can reach
 the server (they wait on the phone meanwhile); what the web changes comes down when the app opens, every minute while
 it is open, and on a pull to refresh. A phone that already has workouts the server does not is asked first.

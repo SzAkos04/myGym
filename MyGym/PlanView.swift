@@ -20,8 +20,7 @@ struct PlanView: View {
               Text(Self.dayNames[wd]).foregroundStyle(.primary)
               Spacer()
               let names = Plan.routineIds(store.S, wd).compactMap { id in store.routines.first { $0["id"] == id } }.map { JS.string($0["name"]) }
-              Text(names.isEmpty ? "Rest" : names.joined(separator: " + ")).foregroundStyle(names.isEmpty ? .secondary : Theme.accent)
-              Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+              Text(names.isEmpty ? "Rest" : names.joined(separator: " + ")).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(minHeight: 44).contentShape(Rectangle())
           }
@@ -42,7 +41,12 @@ struct PlanView: View {
           .swipeActions { Button("Delete", role: .destructive) { deleting = r["id"] } }
         }
       } header: { Text("Routines") }
+      Section {
+        NavigationLink { ExercisesView() } label: { Text("Exercises").frame(minHeight: 44) }
+          .accessibilityIdentifier("open-exercises")
+      }
     }
+    .listStyle(.plain)
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Button { newRoutine = "" } label: { Image(systemName: "plus").frame(minWidth: 44, minHeight: 44) }
@@ -92,7 +96,7 @@ private struct DaySheet: View {
               HStack {
                 Text(JS.string(r["name"])).foregroundStyle(.primary)
                 Spacer()
-                if on.contains(id) { Image(systemName: "checkmark").foregroundStyle(Theme.accent).accessibilityLabel("Planned") }
+                if on.contains(id) { Image(systemName: "checkmark").foregroundStyle(.primary).accessibilityLabel("Planned") }
               }
               .frame(minHeight: 44).contentShape(Rectangle())
             }
@@ -145,7 +149,7 @@ struct RoutineEditor: View {
         }
         .onMove { from, to in edit { var ex = JS.arrayOf($0["ex"]); ex.move(fromOffsets: from, toOffset: to); $0["ex"] = .array(History.cleanupSg(ex)) } }
         .onDelete { set in edit { var ex = JS.arrayOf($0["ex"]); ex.remove(atOffsets: set); $0["ex"] = .array(History.cleanupSg(ex)) } }
-        Button { adding = true } label: { Label("Add exercise", systemImage: "plus").frame(minHeight: 44) }
+        Button("Add exercise") { adding = true }.frame(minHeight: 44)
           .accessibilityIdentifier("add-exercise")
       } header: { Text("Exercises") } footer: { Text("Tap one to set its sets, reps, weight and progression; swipe to remove; Edit to reorder.") }
     }

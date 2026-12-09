@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Sync with the paired myGym server (GymKit Sync): what this phone saves goes to the server as operations played
@@ -74,6 +75,21 @@ extension GymStore {
   func mediaURL(_ kind: String, _ file: JSON?) -> URL? {
     guard let c = connection, let base = ServerLink.url(from: c.server), let f = file?.string, !f.isEmpty else { return nil }
     return base.appendingPathComponent("exercise-media/\(kind)/\(f)")
+  }
+
+  /// A file the profile uploaded (a custom exercise's picture, /api/media/<sha256>): from this phone's copy, else from
+  /// the server, kept only when it is the file its hash names. nil offline before the first fetch, or with no server.
+  func uploadedMedia(_ hash: String) async -> Data? {
+    guard hash.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { return nil }
+    let cached = dir?.appendingPathComponent("media/\(hash)")
+    if let cached, let d = try? Data(contentsOf: cached) { return d }
+    guard let link, let d = try? await link.data("api/media/\(hash)"),
+          SHA256.hash(data: d).map({ String(format: "%02x", $0) }).joined() == hash else { return nil }
+    if let cached {
+      try? FileManager.default.createDirectory(at: cached.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try? d.write(to: cached, options: .atomic)
+    }
+    return d
   }
 
   /// The profile as the web's "Export backup (JSON)" writes it (the running session left out), in a file to share.

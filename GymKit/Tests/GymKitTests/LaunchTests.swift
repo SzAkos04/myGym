@@ -14,9 +14,8 @@ import Testing
     #expect(Launch(environment: ["MYGYM_DATA_DIR": ""]).dataDir == nil)
   }
 
-  @Test func theTabsAreTheWebAppsInItsOrder() {
-    // The web's tab bar (frontend/src/components/TabBar.jsx): Home, Plan, Start, Stats, Exercises.
-    #expect(AppTab.allCases.map(\.title) == ["Home", "Plan", "Workout", "Stats", "Exercises"])
+  @Test func threePlaces() {
+    #expect(AppTab.allCases.map(\.title) == ["Today", "Log", "Plan"])
     #expect(Set(AppTab.allCases.map(\.symbol)).count == AppTab.allCases.count)
   }
 }

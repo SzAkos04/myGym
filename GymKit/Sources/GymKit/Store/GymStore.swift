@@ -206,6 +206,10 @@ final class GymStore {
 
   func addSet(_ idx: Int) { if let a = active { setActive(Live.addSet(a, idx)) } }
   func addWarmup(_ idx: Int) { if let a = active { setActive(Live.addWarmup(S, a, idx)) } }
+  func makeWarmup(_ idx: Int, _ i: Int) { if let a = active { setActive(Live.makeWarmup(a, idx, i)) } }
+  func makeWork(_ idx: Int, _ i: Int) { if let a = active { setActive(Live.makeWork(a, idx, i)) } }
+  func copySet(_ idx: Int, _ i: Int) { if let a = active { setActive(Live.copySet(a, idx, i)) } }
+  func setNote(_ idx: Int, _ text: String) { if let a = active { setActive(Live.setNote(a, idx, text)) } }
   /// false when it is the exercise's last set (one always stays).
   @discardableResult func removeSet(_ idx: Int, _ i: Int) -> Bool {
     guard let a = active, let next = Live.removeSetAt(a, idx, i) else { return false }

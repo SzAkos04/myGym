@@ -218,4 +218,48 @@ public enum Live {
     })
     return a
   }
+
+  // MARK: the current set (the workout screen's one panel)
+
+  /// A set on the workout screen: entry, row, and the side of a per-side row.
+  public struct Cursor: Equatable, Hashable, Sendable {
+    public let idx: Int, i: Int
+    public var side: String?
+    public init(idx: Int, i: Int, side: String? = nil) { self.idx = idx; self.i = i; self.side = side }
+  }
+
+  /// The set to do next: superset units in order, a superset round by round (one set of each exercise in turn),
+  /// warm-ups first as the rows are ordered, the left side of a per-side row before the right. nil when all is done.
+  public static func nextOpen(_ A: Obj) -> Cursor? {
+    let es = entries(A)
+    for unit in History.supersetUnits(es) {
+      let rounds = unit.map { JS.arrayOf(es[$0]["sets"]).count }.max() ?? 0
+      for r in 0..<rounds {
+        for idx in unit {
+          let sets = JS.arrayOf(es[idx]["sets"])
+          guard r < sets.count else { continue }
+          let row = sets[r]
+          if WorkoutModel.isSideSet(row) {
+            for s in ["L", "R"] where row["sides"][s]["done"] != .bool(true) { return Cursor(idx: idx, i: r, side: s) }
+          } else if !JS.truthy(row["done"]) {
+            return Cursor(idx: idx, i: r)
+          }
+        }
+      }
+    }
+    return nil
+  }
+
+  static func withRows(_ A: Obj, _ idx: Int, _ fn: ([JSON]) -> [JSON]) -> Obj {
+    withEntry(A, idx) { e in e["sets"] = .array(fn(JS.arrayOf(e["sets"]))) }
+  }
+  /// "Make it a warm-up set" / "Count it as a working set" / "One more like this one" (the web's set menu).
+  public static func makeWarmup(_ A: Obj, _ idx: Int, _ i: Int) -> Obj { withRows(A, idx) { History.makeWarmupAt($0, i) } }
+  public static func makeWork(_ A: Obj, _ idx: Int, _ i: Int) -> Obj { withRows(A, idx) { History.makeWorkAt($0, i) } }
+  public static func copySet(_ A: Obj, _ idx: Int, _ i: Int) -> Obj { withRows(A, idx) { History.copyRowAt($0, i) } }
+
+  /// The exercise's note for this session, as typed; blank removes it (finish trims what is kept).
+  public static func setNote(_ A: Obj, _ idx: Int, _ text: String) -> Obj {
+    withEntry(A, idx) { e in e["note"] = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .string(text) }
+  }
 }

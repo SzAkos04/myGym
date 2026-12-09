@@ -15,29 +15,25 @@ public struct Launch: Sendable {
   }
 }
 
-/// The tab bar, in the web app's order (frontend/src/components/TabBar.jsx). Settings lives under
-/// Home there and here.
+/// The tab bar: three places (myGym docs/dev/REDESIGN.md, rule 7). A running workout is a page over them, not a tab;
+/// Settings sits behind a word on Today; the exercise library is reached from Plan and from every exercise.
 public enum AppTab: String, CaseIterable, Sendable {
-  case home, plan, workout, stats, exercises
+  case today, log, plan
 
   public var title: String {
     switch self {
-    case .home: "Home"
+    case .today: "Today"
+    case .log: "Log"
     case .plan: "Plan"
-    case .workout: "Workout"
-    case .stats: "Stats"
-    case .exercises: "Exercises"
     }
   }
 
   /// SF Symbol name.
   public var symbol: String {
     switch self {
-    case .home: "house"
+    case .today: "checklist"
+    case .log: "book.closed"
     case .plan: "calendar"
-    case .workout: "play.circle.fill"
-    case .stats: "chart.xyaxis.line"
-    case .exercises: "dumbbell"
     }
   }
 }

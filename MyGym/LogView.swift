@@ -1,77 +1,98 @@
 import Charts
 import SwiftUI
 
-/// The Stats tab: the last twelve weeks, body weight, your strongest lifts' trends, and the history of every workout.
-struct StatsView: View {
+/// The Log tab: body weight and each exercise's progress one tap away, then every workout, newest first, by month.
+struct LogView: View {
   @Environment(GymStore.self) private var store
-  @State private var weighIn = false
 
   var body: some View {
-    let iso = Dates.todayISO()
-    let weeks = Stats.weeks(store.S, iso, count: 12)
+    let ws = store.doc.workouts.enumerated().reversed().map { (i: $0.offset, w: $0.element) }
+    let months = Dictionary(grouping: ws) { String((History.workoutDay($0.w) ?? "").prefix(7)) }
     let bw = Stats.bodyweight(store.S)
-    let unit = store.doc.unit
     List {
       Section {
-        NavigationLink { HistoryView() } label: {
-          Label("History · \(store.doc.workouts.count) workouts", systemImage: "clock.arrow.circlepath").frame(minHeight: 44)
-        }
-        .accessibilityIdentifier("open-history")
-      }
-      Section("Last 12 weeks") {
-        let total = weeks.reduce(0) { $0 + $1.workouts }
-        let vol = Stats.volumeScale(unit)
-        HStack {
-          stat("\(total)", total == 1 ? "workout" : "workouts")
-          stat(Labels.num(.num(weeks.reduce(0) { $0 + $1.volume } / vol.divisor)), "\(vol.label) volume")
-          stat(Labels.num(.num(weeks.reduce(0) { $0 + $1.minutes } / 60)), "hours")
-        }
-        Chart(weeks, id: \.start) { w in
-          BarMark(x: .value("Week", Dates.noon(w.start) ?? Date(), unit: .weekOfYear), y: .value("Volume", w.volume / vol.divisor))
-            .foregroundStyle(Theme.accent)
-        }
-        .chartYAxisLabel(vol.label)
-        .frame(height: 160)
-        .accessibilityLabel("Volume per week, in \(vol.label == "t" ? "tonnes" : "thousands of pounds")")
-        .accessibilityIdentifier("volume-chart-\(vol.label)")
-      }
-      Section {
-        if bw.count >= 2, let lo = bw.map(\.w).min(), let hi = bw.map(\.w).max() {
-          Chart(bw.suffix(120), id: \.d) { p in
-            LineMark(x: .value("Day", Dates.noon(p.d) ?? Date()), y: .value("Weight", p.w)).foregroundStyle(Theme.accent)
+        NavigationLink { BodyWeightView() } label: {
+          HStack {
+            Text("Body weight")
+            Spacer()
+            if let last = bw.last { Text("\(Labels.num(.num(last.w))) \(store.doc.unit)").monospacedDigit().foregroundStyle(.secondary) }
           }
-          .chartYScale(domain: (lo - 1)...(hi + 1))
-          .frame(height: 160)
-          .accessibilityLabel("Body weight over time")
+          .frame(minHeight: 44)
         }
-        if let last = bw.last { LabeledContent("Latest", value: "\(Labels.num(.num(last.w))) \(unit) · \(Self.day(last.d))") }
-        Button { weighIn = true } label: { Label("Log weigh-in", systemImage: "scalemass").frame(minHeight: 44) }
-          .accessibilityIdentifier("log-weighin")
-      } header: { Text("Body weight") }
-      let top = Stats.topExercises(store.S, limit: 6)
-      if !top.isEmpty {
-        Section("Strength") {
-          ForEach(top, id: \.self) { id in
-            NavigationLink { ExerciseDetail(id: id) } label: { StrengthRow(id: id) }
+        .accessibilityIdentifier("open-bodyweight")
+        NavigationLink { ProgressList() } label: { Text("Progress by exercise").frame(minHeight: 44) }
+          .accessibilityIdentifier("open-progress")
+      }
+      if ws.isEmpty { Text("No workouts yet.").foregroundStyle(.secondary) }
+      ForEach(months.keys.sorted(by: >), id: \.self) { m in
+        Section(Self.month(m)) {
+          ForEach(months[m]!, id: \.i) { item in
+            NavigationLink { WorkoutDetail(key: Sync.workoutKey(item.w)) } label: { HistoryRow(w: item.w) }
+              .accessibilityIdentifier("workout-\(Sync.workoutKey(item.w))")
           }
         }
       }
     }
-    .accessibilityIdentifier("screen.stats")
-    .navigationTitle("Stats")
-    .sheet(isPresented: $weighIn) { WeighInSheet() }
-  }
-
-  private func stat(_ value: String, _ label: String) -> some View {
-    VStack(spacing: 2) {
-      Text(value).font(.title2.weight(.bold).monospacedDigit()).foregroundStyle(Theme.accent)
-      Text(label).font(.caption).foregroundStyle(.secondary)
-    }
-    .frame(maxWidth: .infinity)
+    .listStyle(.plain)
+    .navigationTitle("Log")
+    .accessibilityIdentifier("screen.history")
   }
 
   static func day(_ iso: String) -> String {
     Dates.noon(iso).map { $0.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB"))) } ?? iso
+  }
+  static func month(_ ym: String) -> String {
+    Dates.noon(ym + "-01").map { $0.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "en_GB"))) } ?? ym
+  }
+}
+
+/// Body weight over time, and today's weigh-in.
+private struct BodyWeightView: View {
+  @Environment(GymStore.self) private var store
+  @State private var weighIn = false
+
+  var body: some View {
+    let bw = Stats.bodyweight(store.S)
+    let unit = store.doc.unit
+    List {
+      if bw.count >= 2, let lo = bw.map(\.w).min(), let hi = bw.map(\.w).max() {
+        Chart(bw.suffix(120), id: \.d) { p in
+          LineMark(x: .value("Day", Dates.noon(p.d) ?? Date()), y: .value("Weight", p.w)).foregroundStyle(.primary)
+        }
+        .chartYScale(domain: (lo - 1)...(hi + 1))
+        .frame(height: 180)
+        .accessibilityLabel("Body weight over time")
+      }
+      ForEach(bw.suffix(30).reversed(), id: \.d) { p in
+        LabeledContent(LogView.day(p.d), value: "\(Labels.num(.num(p.w))) \(unit)").monospacedDigit()
+      }
+      if bw.isEmpty { Text("No weigh-ins yet.").foregroundStyle(.secondary) }
+    }
+    .listStyle(.plain)
+    .accessibilityIdentifier("screen.stats")
+    .navigationTitle("Body weight")
+    .navigationBarTitleDisplayMode(.inline)
+    .safeAreaInset(edge: .bottom) {
+      Button("Log weigh-in") { weighIn = true }.buttonStyle(PrimaryButton()).padding().accessibilityIdentifier("log-weighin")
+    }
+    .sheet(isPresented: $weighIn) { WeighInSheet() }
+  }
+}
+
+/// The exercises you train most, each with its best estimated 1RM and its last sessions' line.
+private struct ProgressList: View {
+  @Environment(GymStore.self) private var store
+  var body: some View {
+    let top = Stats.topExercises(store.S, limit: 60)
+    List {
+      if top.isEmpty { Text("Nothing logged yet.").foregroundStyle(.secondary) }
+      ForEach(top, id: \.self) { id in
+        NavigationLink { ExerciseDetail(id: id) } label: { StrengthRow(id: id) }
+      }
+    }
+    .listStyle(.plain)
+    .navigationTitle("Progress")
+    .navigationBarTitleDisplayMode(.inline)
   }
 }
 
@@ -92,7 +113,7 @@ private struct StrengthRow: View {
       Spacer()
       if pts.count >= 2 {
         Chart(Array(pts.enumerated()), id: \.offset) { p in
-          LineMark(x: .value("n", p.offset), y: .value("1RM", p.element)).foregroundStyle(Theme.accent)
+          LineMark(x: .value("n", p.offset), y: .value("1RM", p.element)).foregroundStyle(.primary)
         }
         .chartXAxis(.hidden).chartYAxis(.hidden).chartYScale(domain: .automatic(includesZero: false))
         .frame(width: 90, height: 36).accessibilityHidden(true)
@@ -114,7 +135,7 @@ private struct WeighInSheet: View {
         Section {
           NumberField(value: w, unit: store.doc.unit, step: 0.1, id: "weighin", live: true) { w = $0 ?? .nan }
             .frame(maxWidth: .infinity)
-        } footer: { Text("Today, \(StatsView.day(Dates.todayISO())).") }
+        } footer: { Text("Today, \(LogView.day(Dates.todayISO())).") }
       }
       .navigationTitle("Weigh-in")
       .navigationBarTitleDisplayMode(.inline)
@@ -134,33 +155,6 @@ private struct WeighInSheet: View {
   }
 }
 
-/// Every workout, newest first, by month.
-struct HistoryView: View {
-  @Environment(GymStore.self) private var store
-
-  var body: some View {
-    let ws = store.doc.workouts.enumerated().reversed().map { (i: $0.offset, w: $0.element) }
-    let months = Dictionary(grouping: ws) { String((History.workoutDay($0.w) ?? "").prefix(7)) }
-    List {
-      if ws.isEmpty { Text("No workouts yet.").foregroundStyle(.secondary) }
-      ForEach(months.keys.sorted(by: >), id: \.self) { m in
-        Section(Self.month(m)) {
-          ForEach(months[m]!, id: \.i) { item in
-            NavigationLink { WorkoutDetail(key: Sync.workoutKey(item.w)) } label: { HistoryRow(w: item.w) }
-              .accessibilityIdentifier("workout-\(Sync.workoutKey(item.w))")
-          }
-        }
-      }
-    }
-    .navigationTitle("History")
-    .accessibilityIdentifier("screen.history")
-  }
-
-  static func month(_ ym: String) -> String {
-    Dates.noon(ym + "-01").map { $0.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "en_GB"))) } ?? ym
-  }
-}
-
 private struct HistoryRow: View {
   @Environment(GymStore.self) private var store
   let w: JSON
@@ -168,9 +162,9 @@ private struct HistoryRow: View {
     VStack(alignment: .leading, spacing: 2) {
       HStack {
         Text(JS.string(w["name"]).isEmpty ? "Workout" : JS.string(w["name"])).font(.headline)
-        if !JS.arrayOf(w["prs"]).isEmpty { Image(systemName: "trophy.fill").foregroundStyle(Theme.accent).accessibilityLabel("Record") }
+        if !JS.arrayOf(w["prs"]).isEmpty { Text("record").font(.subheadline).foregroundStyle(.secondary) }
       }
-      Text([History.workoutDay(w).map(StatsView.day), Today.sessionLine(w)].compactMap { $0 }.joined(separator: " · "))
+      Text([History.workoutDay(w).map(LogView.day), Today.sessionLine(w)].compactMap { $0 }.joined(separator: " · "))
         .font(.subheadline).foregroundStyle(.secondary)
     }
     .frame(minHeight: 44)
@@ -189,7 +183,7 @@ private struct WorkoutDetail: View {
     List {
       if let w {
         Section {
-          if let day = History.workoutDay(w) { LabeledContent("Day", value: StatsView.day(day)) }
+          if let day = History.workoutDay(w) { LabeledContent("Day", value: LogView.day(day)) }
           LabeledContent("Session", value: Today.sessionLine(w))
           if JS.truthy(w["note"]) { Text(JS.string(w["note"])) }
         }
@@ -212,7 +206,7 @@ private struct WorkoutDetail: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
-        Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash").frame(minWidth: 44, minHeight: 44) }
+        Button("Delete", role: .destructive) { confirmDelete = true }.frame(minWidth: 44, minHeight: 44)
           .accessibilityLabel("Delete workout").accessibilityIdentifier("delete-workout")
       }
     }

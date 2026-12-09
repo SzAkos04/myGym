@@ -57,6 +57,9 @@ final class ScriptedServer: @unchecked Sendable {
   private var renew: [String: String] = [:]
   private var _down = false
   private var issued = 0
+  /// Files uploaded to the account (api/server.js GET /api/media/<sha256>), by hash.
+  var media: [String: Data] { get { locked { _media } } set { locked { _media = newValue } } }
+  private var _media: [String: Data] = [:]
 
   func locked<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
   var log: [String] { locked { _log } }
@@ -109,6 +112,10 @@ final class ScriptedServer: @unchecked Sendable {
     }
     guard let b = bearer, let u = tokens[b] else { let r = reply(401, ["error": .string("not signed in")]); return (r.0, r.1, "\(route) → 401") }
     var doc = _docs[u.id] ?? [:]
+    if method == "GET", path.hasPrefix("/api/media/") {
+      guard let d = _media[String(path.dropFirst("/api/media/".count))] else { let r = reply(404, ["error": .string("media-missing")]); return (r.0, r.1, "\(route) → 404") }
+      return (d, 200, route)
+    }
     switch route {
     case "GET /api/me":
       var o: Obj = ["user": .object(["id": .string(u.id), "name": .string(u.name)])]

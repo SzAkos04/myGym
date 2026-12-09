@@ -5,6 +5,8 @@ struct SettingsView: View {
   @Environment(GymStore.self) private var store
   @Environment(\.dismiss) private var dismiss
   @State private var showSync = false
+  /// Import a backup (Today runs the file picker): only on a phone with no server, where the backup is the profile.
+  var importBackup: (() -> Void)? = nil
 
   var body: some View {
     NavigationStack {
@@ -32,12 +34,16 @@ struct SettingsView: View {
         } footer: { Text("Switching units converts every logged weight; do it in the web app (Settings → General).") }
         Section("Data") {
           Button { showSync = true } label: {
-            HStack { Label(store.connection == nil ? "Connect to your server" : "Sync", systemImage: "arrow.triangle.2.circlepath"); Spacer(); if store.connection != nil { SyncStatusText().foregroundStyle(.secondary) } }
+            HStack { Text(store.connection == nil ? "Connect to your server" : "Sync"); Spacer(); if store.connection != nil { SyncStatusText().foregroundStyle(.secondary) } }
               .frame(minHeight: 44)
           }
           .accessibilityIdentifier("settings-sync")
+          if let importBackup, store.connection == nil && store.owner == nil && !store.demo {
+            Button("Import a backup") { importBackup() }.frame(minHeight: 44).disabled(store.active != nil)
+              .accessibilityIdentifier("menu-import")
+          }
           if let file = store.backupFile() {
-            ShareLink(item: file) { Label("Export backup (JSON)", systemImage: "square.and.arrow.up").frame(minHeight: 44) }
+            ShareLink(item: file) { Text("Export backup (JSON)").frame(minHeight: 44) }
               .accessibilityIdentifier("settings-export")
           }
         }

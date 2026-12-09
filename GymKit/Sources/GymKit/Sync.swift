@@ -351,6 +351,16 @@ public struct ServerLink: Sendable {
     if !(200..<300).contains(status) { throw Failure.server(status) }
   }
 
+  /// A file's bytes (an uploaded picture), not JSON.
+  func data(_ path: String) async throws -> Data {
+    var r = URLRequest(url: base.appendingPathComponent(path))
+    r.timeoutInterval = 30
+    if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    let (d, status) = try await transport(r)
+    try check(status)
+    return d
+  }
+
   func call(_ method: String, _ path: String, body: JSON? = nil) async throws -> (Int, JSON) {
     var r = URLRequest(url: base.appendingPathComponent(path))
     r.httpMethod = method

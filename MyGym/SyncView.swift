@@ -21,7 +21,7 @@ struct SyncView: View {
           pairing
         }
         if let issue = store.storageIssue {
-          Section { Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(.red).accessibilityIdentifier("storage-issue") }
+          Section { Text(issue).foregroundStyle(.red).accessibilityIdentifier("storage-issue") }
         }
       }
       .navigationTitle("Sync")
@@ -94,10 +94,10 @@ struct SyncView: View {
       }
     }
     Section {
-      Button { Task { await store.syncNow() } } label: { Label("Sync now", systemImage: "arrow.triangle.2.circlepath") }
+      Button("Sync now") { Task { await store.syncNow() } }
         .disabled(store.syncState == .syncing)
         .accessibilityIdentifier("sync-now")
-      Button(role: .destructive) { confirmDisconnect = true } label: { Label("Disconnect", systemImage: "link.badge.plus") }
+      Button("Disconnect", role: .destructive) { confirmDisconnect = true }
         .accessibilityIdentifier("sync-disconnect")
     }
   }
