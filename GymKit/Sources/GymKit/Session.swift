@@ -237,7 +237,7 @@ public enum Session {
   }
   static let rirPct: [Double] = [100, 95.5, 92.2, 89.2, 86.3, 83.7, 81.1, 78.6, 76.2, 73.9, 71.7, 69.5, 67.5, 65.5, 63.6]
   static func rirEstimate(_ w: Double, _ r: Double) -> Double {
-    let idx = Swift.min(Swift.max(Int(JS.round(r)) - 1, 0), rirPct.count - 1)
+    let idx = JS.int(JS.round(r), 1, rirPct.count) - 1
     return (w * 100) / rirPct[idx]
   }
   static let weights: [String: (a: Double, v: @Sendable (Double) -> Double)] = [

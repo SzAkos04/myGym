@@ -163,8 +163,8 @@ public enum Stats {
   /// Volume in thousands of the profile's own unit: tonnes for kg, thousands of pounds for lb (1000 lb is not a
   /// tonne). The Stats card, its chart and Home's last-session line all use this.
   public static func volumeScale(_ unit: String) -> (divisor: Double, label: String) { (1000, unit == "lb" ? "k lb" : "t") }
-  public static func volumeText(_ v: Double, unit: String) -> String {
-    let s = volumeScale(unit); return "\(Labels.num(.num(v / s.divisor))) \(s.label)"
+  public static func volumeText(_ v: Double, unit: String, locale: Locale = Locale(identifier: "en_US")) -> String {
+    let s = volumeScale(unit); return "\(Labels.num(.num(v / s.divisor), locale: locale)) \(s.label)"
   }
 
 }
@@ -219,15 +219,16 @@ public struct RoutineDraft: Equatable, Sendable {
 
   /// The web's routine editor stepper (RoutineEdit.jsx MAX_ROUTINE_SETS): 1 to 20 working sets.
   public static let maxSets = 20
-  /// An exercise's working sets as the editor shows them: its count, one when it has none.
-  public static func workingSets(_ cfg: JSON) -> Int { Swift.min(maxSets, Swift.max(1, Int(JS.number(cfg["sets"]).isFinite ? JS.number(cfg["sets"]) : 1))) }
-  /// The working sets of the exercise at `i` in this routine only, kept between 1 and `maxSets`.
+  /// An exercise's working sets as Today, the editor and a started workout read them (History.setCount).
+  public static func workingSets(_ cfg: JSON) -> Int { History.setCount(cfg) }
+  /// The working sets of the exercise at `i` in this routine only: the editor adds up to `maxSets`; a count already
+  /// above that (written before the limit) may stay or come down.
   public mutating func setSets(_ i: Int, _ n: Int) { Self.setSets(&draft, i, n) }
   public static func setSets(_ routine: inout Obj, _ i: Int, _ n: Int) {
     var ex = JS.arrayOf(routine["ex"])
     guard i >= 0, i < ex.count else { return }
     var cfg = JS.objectOf(ex[i])
-    cfg["sets"] = .num(Double(Swift.min(maxSets, Swift.max(1, n))))
+    cfg["sets"] = .num(Double(Swift.min(Swift.max(maxSets, workingSets(.object(cfg))), Swift.max(1, n))))
     ex[i] = .object(cfg)
     routine["ex"] = .array(ex)
   }

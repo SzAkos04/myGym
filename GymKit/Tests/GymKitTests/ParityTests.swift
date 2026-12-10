@@ -218,7 +218,17 @@ extension Trait where Self == OracleTimeZone { static var oracleTimeZone: Self {
       "exNoteFor": { JSON(H.exNoteFor($0.arg(0), $0.arg(1))) },
       "freestyleConfig": { JSON(H.freestyleConfig($0.arg(0), $0.arg(1))) },
       "bestWeightFor": { JSON(H.bestWeightFor($0.arg(0), $0.arg(1), $0.arg(2)?.string)) },
-      "buildSets": { JSON(H.buildSets($0.arg(0), $0.arg(1), $0.obj(2))) },
+      "buildSets": { c in
+        let got = H.buildSets(c.arg(0), c.arg(1), c.obj(2))
+        // The one deliberate difference (review round 3): a timed per-side count that is not whole (2.5) runs the
+        // web's loop an odd number of times, so its last left row has no right; the app completes that pair. The case
+        // still has to match the web's rows exactly, plus that one right row.
+        if let js = c.out?.array, let last = js.last, last["side"] == .string("L"), History.modeOf(c.arg(1)) == "time" {
+          var r = JS.objectOf(last); r["side"] = .string("R")
+          return got == js + [.object(r)] ? c.out : JSON(got)
+        }
+        return JSON(got)
+      },
       "barFloor": { JSON(H.barFloor($0.arg(0), $0.arg(1))) },
       "applyIntensifierPlan": { JSON(H.applyIntensifierPlan(rows($0.arg(0)), $0.arg(1), grid: $0.arg(2))) },
       "applyFailurePlan": { JSON(H.applyFailurePlan(rows($0.arg(0)), $0.arg(1))) },

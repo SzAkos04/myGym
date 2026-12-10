@@ -39,10 +39,9 @@ extension Today {
   /// The newest workout: its name, how long ago, how long it took, its volume and how many records it set.
   public static func lastSession(_ S: JSON?, _ iso: String) -> Last? {
     guard let w = JS.arrayOf(S["workouts"]).max(by: { History.workoutAt($0) < History.workoutAt($1) }) else { return nil }
-    let start = JS.number(w["start"]), end = JS.number(w["end"])
     var days = 0
-    if let now = Dates.noon(iso), let then = w["d"]?.string.flatMap(Dates.noon) { days = Int((now.timeIntervalSince(then) / 86400).rounded()) }
-    return Last(name: JS.string(w["name"]), daysAgo: max(0, days), mins: end > start ? Int(((end - start) / 60000).rounded()) : 0,
+    if let now = Dates.noon(iso), let then = w["d"]?.string.flatMap(Dates.noon) { days = JS.int((now.timeIntervalSince(then) / 86400).rounded(), 0, 1_000_000_000) }
+    return Last(name: JS.string(w["name"]), daysAgo: max(0, days), mins: History.durationMins(w),
                 volume: JS.number(w["vol"]), records: JS.arrayOf(w["prs"]).count)
   }
 

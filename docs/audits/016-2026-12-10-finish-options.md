@@ -1,0 +1,23 @@
+# 016 · Finish options and source routine update
+
+Source review on main 038d561e plus local changes. No runtime tests in this round. Live.finishPrompt already offers tick-all, while Session.buildCompletedWorkout filters out wholly unfinished exercises. The existing web exercise menu copies a limited set of routine settings. The requested Finish workflow is a new feature. Audit 015 remains open.
+
+Discard currently lives under the workout-title overflow menu (WorkoutView.swift:52), with confirmation at line 145 and GymStore.discard at line 222. Finish lacks this action. Runtime availability unverified: CoreSimulator connection refused (61).
+
+## Claude prompt
+
+```text
+Implement a native iOS Finish flow for myGym. Keep the existing uncommitted changes. Treat the two decisions below independently.
+
+1. How to save the workout. If any sets are open, offer “Finish as logged” and “Mark all sets done and finish”, plus Cancel. Keep the existing removal of unfinished sets as a separate, explicitly destructive action. “Finish as logged” must work even when nothing is ticked. Keep every exercise, the original set order, entered values, completed flags, per-side flags and drop stages, including exercises with no completed sets. Show open rows as unfinished in History. Do not count open work as performed in volume, PRs, progression or Previous. An open row with one completed limb must retain both limbs and credit only the completed work. Preserve existing behavior for fully completed workouts.
+
+Trace WorkoutView's finish alert, Live.finishPrompt, GymStore.finish, Live.finish and Session.buildCompletedWorkout. The current .asIs path still filters out exercises with zero completed work. Session.finishedRow also restores planSec for some open rows. Check entered timed values through saving and relaunch. Scope the new retention policy to the explicit as-logged path and verify existing callers.
+
+2. Whether to update the source routine. For a workout started from a routine, let the user optionally apply deliberate session edits to that routine from Finish. Default to keeping the existing routine. Show its name and a concise before/after preview: exercise additions/removals/order and planned working-set or warm-up counts. Keep skipped sets in the plan unless the user actually edited the plan structure. Keep performed weights, reps, ticks, drop-stage results and one-off notes in workout history. Preserve exercise-specific setup and progression rules. The web's routineChangesFromEntry and updateRoutineFromEntry are references for mapping and validating source slots; their scope is narrower than this feature.
+
+Resolve the source by stable routine ID and exercise occurrence, including duplicate exercises. For a combined session, group changes by source routine and apply only clearly attributable, explicitly selected changes. An empty/freestyle workout has no source-routine control. If a source routine was deleted or changed since the preview, preserve the newer data and still allow the workout to be saved. Cancel must leave both documents untouched. Use existing persistence, sync and retry paths so repeated taps or save retries cannot duplicate the workout, routine update or rotation advancement.
+
+3. Discard the whole active workout. Expose a distinct destructive “Discard workout” action directly in Finish for every session, including zero exercises or zero ticks. Keep the title menu shortcut and share one confirmation path. Confirm discards without recording History, updating the source routine or advancing the cycle. Cancel returns to the intact session. Hide only minimizes. Label the partial-save action “Save completed sets only” so it cannot be confused with discarding the whole workout. Test both entry points, cancellation, confirmation with a pending routine update and with an active rest timer, bar dismissal and relaunch. Check the existing menu on the simulator first and report separately if its taps fail.
+
+Acceptance: start a routine with two exercises. Add a working set to the first, enter distinct values, tick one set, and leave the entire second exercise open. Finish as logged without updating the routine. Relaunch and inspect the exact saved workout, History totals and original routine. Repeat with the routine update selected: the next session has the added planned set, and the skipped exercise is still present. Separately test mark-all, nothing ticked, one completed limb, a timed row, Cancel, a missing source routine and a failed save followed by retry. Use isolated synthetic data, run affected GymKit and focused UI tests only, and report commands, counts and unverified cases. Do not commit, push, deploy or use a real account.
+```

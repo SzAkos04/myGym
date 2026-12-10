@@ -23,7 +23,9 @@ struct WorkoutView: View {
     }
     .navigationBarTitleDisplayMode(.inline)
     .sheet(item: Binding(get: { store.summary.map(SummaryItem.init) }, set: { if $0 == nil { store.summary = nil; shown = false } })) { item in
-      SummaryView(finished: item.finished, unit: store.doc.unit) { store.summary = nil; shown = false }
+      SummaryView(finished: item.finished, unit: store.doc.unit, state: store.finishSave, retry: store.documentUnreadable ? nil : { store.retrySave() }) {
+        store.summary = nil; shown = false
+      }
     }
   }
 
@@ -51,9 +53,11 @@ struct WorkoutView: View {
             } label: { OverflowLabel() }
               .accessibilityLabel("Workout options").accessibilityIdentifier("workout-menu")
           }
-          Label { Text(started.formatted(.dateTime.year().month(.abbreviated).day())) } icon: { Image(systemName: "calendar") }
-          Label { Text(timerInterval: started...Date.distantFuture, countsDown: false).monospacedDigit() } icon: { Image(systemName: "clock") }
-            .accessibilityElement(children: .combine).accessibilityLabel("Elapsed")
+          HStack(spacing: 16) {
+            Label { Text(started.formatted(.dateTime.year().month(.abbreviated).day())) } icon: { Image(systemName: "calendar") }
+            Label { Text(timerInterval: started...Date.distantFuture, countsDown: false).monospacedDigit() } icon: { Image(systemName: "clock") }
+              .accessibilityElement(children: .combine).accessibilityLabel("Elapsed")
+          }
         }
         .font(.subheadline).foregroundStyle(.secondary)
         .listRowSeparator(.hidden)
@@ -65,23 +69,27 @@ struct WorkoutView: View {
             let cfg = Self.cfg(entries[idx])
             // Read from earlier workouts only (and today's warm-up/work layout), never from today's typed numbers.
             let prev = History.previousLabels(store.S, entries[idx], active: .object(a), locale: .current)
-            if History.modeOf(cfg) == "reps" && !History.isPerSide(cfg) { SetHeader(unit: Self.unitLabel(cfg, store.doc.unit)) }
+            if sets.contains(where: { Live.rowLayout(cfg, $0) != .panel }) { SetHeader(unit: Self.unitLabel(cfg, store.doc.unit)) }
+            let prevSides = sets.contains(where: { Live.rowLayout(cfg, $0) == .sides })
+              ? History.previousSideLabels(store.S, entries[idx], active: .object(a), locale: .current) : []
             ForEach(Array(sets.enumerated()), id: \.offset) { i, row in
-              SetLine(idx: idx, i: i, row: row, number: Self.number(sets, i), cfg: cfg, previous: i < prev.count ? prev[i] : nil,
-                      current: cur?.idx == idx && cur?.i == i) {
+              SetLine(idx: idx, i: i, row: row, number: WorkoutModel.setNumber(sets, i), cfg: cfg, previous: i < prev.count ? prev[i] : nil,
+                      previousSides: i < prevSides.count ? prevSides[i] : (nil, nil),
+                      current: cur?.idx == idx && cur?.i == i, canDelete: Live.canRemoveSet(a, idx, i)) {
                 picked = Live.Cursor(idx: idx, i: i, side: WorkoutModel.isSideSet(row) ? (row["sides"]["L"]["done"] == .bool(true) ? "R" : "L") : nil)
               }
             }
             Button { store.addSet(idx) } label: {
               Label("Add Set", systemImage: "plus").font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 36)
+                .frame(maxWidth: .infinity, minHeight: 32)
                 .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Add set, \(Today.exerciseName(entries[idx]["id"]))")
             .accessibilityIdentifier("add-set-\(idx)")
             .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 14, trailing: 16))
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
           } header: {
             ExerciseHeader(entry: entries[idx], superset: unit.count > 1 ? Session.supersetMeta(entries, unit, onTarget: true).name : nil,
                            first: unit.first == idx, open: { sheet = idx }, warmup: { store.addWarmup(idx) })
@@ -99,6 +107,8 @@ struct WorkoutView: View {
     }
     .listStyle(.plain)
     .listSectionSpacing(4)
+    // Rows as tall as their content (44-point targets): the list's own 44-point minimum padded the column names.
+    .environment(\.defaultMinListRowHeight, 0)
     .accessibilityIdentifier("screen.workout")
     .scrollDismissesKeyboard(.interactively)
     .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -122,18 +132,16 @@ struct WorkoutView: View {
         }
       }
     }
-    .alert(finishTitle(a), isPresented: $confirmFinish) {
-      let done = History.setsDone(.object(a)), total = History.setUnitsTotal(a["entries"])
-      if done < total {
-        Button("Tick all and save") { store.finish(.tickAll) }
-        if done > 0 { Button("Discard unfinished and save", role: .destructive) { store.finish(.dropUnfinished) } }
-      } else {
-        Button("Save") { store.finish() }
+    .alert(Live.finishPrompt(a).title, isPresented: $confirmFinish) {
+      ForEach(Live.finishPrompt(a).choices, id: \.self) { c in
+        switch c {
+        case .save: Button("Save") { store.finish() }
+        case .tickAll: Button("Tick all and save") { store.finish(.tickAll) }
+        case .dropUnfinished: Button("Discard unfinished and save", role: .destructive) { store.finish(.dropUnfinished) }
+        }
       }
       Button("Cancel", role: .cancel) {}
-    } message: {
-      Text(History.setsDone(.object(a)) < History.setUnitsTotal(a["entries"]) ? "Tick the open sets as done, or leave them out of the saved workout." : "Every set is ticked.")
-    }
+    } message: { Text(Live.finishPrompt(a).message) }
     .alert("Discard this workout?", isPresented: $confirmDiscard) {
       Button("Discard workout", role: .destructive) { store.discard(); shown = false }
       Button("Cancel", role: .cancel) {}
@@ -155,6 +163,8 @@ struct WorkoutView: View {
       ToolbarItem(placement: .topBarTrailing) {
         Button("Finish") { confirmFinish = true }.buttonStyle(FinishButton()).accessibilityIdentifier("finish")
       }
+      // The toolbar's glass capsule drew a second, blurred oval around the green shape: this item has none.
+      .sharedBackgroundVisibility(.hidden)
       ToolbarItemGroup(placement: .keyboard) {
         Spacer()
         Button("Done") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
@@ -163,20 +173,8 @@ struct WorkoutView: View {
     }
   }
 
-  private func finishTitle(_ a: Obj) -> String {
-    let done = History.setsDone(.object(a)), total = History.setUnitsTotal(a["entries"])
-    if done == 0 { return "Nothing ticked yet" }
-    let open = total - done
-    return open > 0 ? "\(Today.num(open)) \(open == 1 ? "set" : "sets") still open" : "Save workout?"
-  }
-
   static func cfg(_ entry: JSON) -> JSON { var c = JS.objectOf(entry["target"]); c["id"] = entry["id"]; return .object(c) }
 
-  /// A set typed in its row: weight and reps of one side, no drops or rest-pause bursts. The rest open the panel.
-  static func inline(_ cfg: JSON, _ row: JSON) -> Bool {
-    History.modeOf(cfg) == "reps" && !History.isPerSide(cfg) && !WorkoutModel.isSideSet(row)
-      && WorkoutModel.dropsOf(row).isEmpty && WorkoutModel.clustersOf(row).isEmpty
-  }
   /// The weight column's name: "+kg" added to the body, "−kg" of assistance, "kg ea" per dumbbell, else the unit.
   static func unitLabel(_ cfg: JSON, _ unit: String) -> String {
     if History.isBw(cfg) { return "+\(unit)" }
@@ -184,14 +182,6 @@ struct WorkoutView: View {
     return Dumbbells.dbLoadOf(cfg["dbLoad"]) == "each" ? "\(unit) ea" : unit
   }
   static let dash = "—"
-
-  /// The number a set line shows: warm-ups as W, work sets counted from 1, a timed L/R pair as one set.
-  static func number(_ sets: [JSON], _ i: Int) -> String {
-    let warm = WorkoutModel.isWarmupRow(sets[i])
-    let n = sets.prefix(i + 1).filter { WorkoutModel.isWarmupRow($0) == warm }.count
-    let shown = JS.truthy(sets[i]["side"]) ? (n + 1) / 2 : n
-    return warm ? "W\(shown)" : "\(shown)"
-  }
 
   /// "Every rep last time. {0} {1} more." with its numbers.
   static func fill(_ s: String, _ parts: [JSON]) -> String {
@@ -232,8 +222,8 @@ private struct ExerciseHeader: View {
   var body: some View {
     let id = JS.string(entry["id"])
     let setup = (entry["target"]?["note"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let more = [entry["note"]?.string, entry["plan"]["why"]?.array?.first?.string.map { WorkoutView.fill($0, entry["plan"]["why"]?.array ?? []) }]
-      .compactMap { $0 }.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    // Only what the user wrote shows here; why today's numbers are what they are is on the exercise's page (tap the name).
+    let more = [entry["note"]?.string].compactMap { $0 }.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     VStack(alignment: .leading, spacing: 4) {
       if let superset, first { Text(superset.isEmpty ? "Superset" : superset).font(.caption).foregroundStyle(.secondary) }
       HStack(alignment: .center) {
@@ -256,10 +246,10 @@ private struct ExerciseHeader: View {
           .background(Color.yellow.opacity(0.2), in: RoundedRectangle(cornerRadius: 8))
           .accessibilityLabel("Setup note: \(setup)").accessibilityIdentifier("setup-note-\(id)")
       }
-      ForEach(more, id: \.self) { line in Text(line).font(.footnote).foregroundStyle(Color(.secondaryLabel)) }
+      ForEach(more, id: \.self) { line in Text(line).font(.footnote).foregroundStyle(Color(.secondaryLabel)).accessibilityIdentifier("session-note-\(id)") }
     }
     .textCase(nil)
-    .padding(.top, 8).padding(.bottom, 2)
+    .padding(.top, 4).padding(.bottom, 0)
   }
 }
 
@@ -277,7 +267,7 @@ private struct SetHeader: View {
         Image(systemName: "checkmark").frame(width: SetLine.tickWidth)
       }
       .font(.footnote.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
-      .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+      .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
       .listRowSeparator(.hidden)
       .accessibilityHidden(true)
     }
@@ -294,43 +284,181 @@ private struct SetLine: View {
   let number: String
   let cfg: JSON
   let previous: String?
+  /// A per-side set's Previous, side by side (History.previousSideLabels).
+  let previousSides: (l: String?, r: String?)
   let current: Bool
+  /// Whether Delete would remove it (an exercise keeps one set): no Delete is offered otherwise.
+  let canDelete: Bool
   let pick: () -> Void
 
-  static let numberWidth: CGFloat = 32, cellWidth: CGFloat = 64, tickWidth: CGFloat = 44, gap: CGFloat = 8
+  /// The Set column is a 44-point target (its number's menu), the chip filling it like the weight and reps cells (a
+  /// smaller chip leaves page colour inside the control's frame, which the contrast audit measures as the text's).
+  static let numberWidth: CGFloat = 44, cellWidth: CGFloat = 64, tickWidth: CGFloat = 44, gap: CGFloat = 8
+  static func actionName(_ a: Live.SetAction) -> String {
+    switch a { case .makeWarmup: "Make warm-up"; case .makeWork: "Count as working set"; case .addDrop: "Add drop" }
+  }
+
+  private var badgeCell: some View { badge }
+
+  /// The set's number on its chip: W1, W2 for warm-ups.
+  private var badge: some View {
+    let warm = WorkoutModel.isWarmupRow(row)
+    return Text(number).font(.subheadline.weight(.bold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+      .foregroundStyle(warm ? Theme.accent : .primary)
+      .frame(width: Self.numberWidth, height: 44)
+      .background(warm ? Theme.accent.opacity(0.18) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 7))
+  }
+
+  /// The number, one tap to what this set can do (Live.setActions, the web's set menu): make it a warm-up while
+  /// another working set remains, count a warm-up as a working set, add a drop. Only the menu opens: the tick, the
+  /// row's editor and the row count stay as they are. A set with nothing to offer (timed, a timed L/R half,
+  /// rest-pause) shows its number only.
+  @ViewBuilder private func setMenu(_ spoken: String) -> some View {
+    let actions = Live.setActions(store.active ?? [:], idx, i)
+    let drop = WorkoutModel.isDropSet(row) || WorkoutModel.isDropSet(row["sides"]["L"])
+    if actions.isEmpty {
+      badgeCell
+    } else {
+      // The chip is drawn under a clear 44-point Menu, hidden from VoiceOver, which reads the Menu's label.
+      badgeCell.accessibilityHidden(true).overlay {
+        Menu {
+          Section(drop ? "\(spoken) · drop set" : spoken) {
+            ForEach(actions, id: \.self) { a in
+              Button(Self.actionName(a), systemImage: a == .addDrop ? "arrow.down.right" : a == .makeWarmup ? "sunrise" : "dumbbell") {
+                switch a {
+                case .makeWarmup: store.makeWarmup(idx, i)
+                case .makeWork: store.makeWork(idx, i)
+                case .addDrop: store.addDrop(idx, i)
+                }
+              }
+            }
+          }
+        } label: {
+          Color.clear.frame(width: Self.numberWidth, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(drop ? "\(spoken), drop set" : spoken)
+        .accessibilityHint("Set actions")
+        .accessibilityIdentifier("set-kind-\(idx)-\(i)")
+      }
+    }
+  }
+
+  /// One stage of a drop set, under the set or (per side) under its limb: weight and reps typed in place, and − to
+  /// remove it (from both limbs: they carry the same stages).
+  private func dropLine(_ k: Int, _ d: JSON, _ spoken: String, side: String? = nil) -> some View {
+    let tag = side.map { "-\($0)" } ?? ""
+    let limb = side.map { $0 == "L" ? ", left" : ", right" } ?? ""
+    return HStack(spacing: Self.gap) {
+      Image(systemName: "arrow.turn.down.right").font(.footnote).foregroundStyle(.secondary).frame(width: side == nil ? Self.numberWidth : 20).accessibilityHidden(true)
+      Text("Drop \(k + 1)").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
+      CellField(value: JS.isNullish(d["w"]) ? nil : JS.number(d["w"]), id: "dw-\(idx)-\(i)-\(k)\(tag)",
+                label: "\(spoken)\(limb), drop \(k + 1), \(WorkoutView.unitLabel(cfg, store.doc.unit))") { v in
+        if let side { store.setSideDropField(idx, i, side, k, "w", v) } else { store.setDropField(idx, i, k, "w", v) }
+      }
+        .frame(width: dynamicType.isAccessibilitySize ? nil : Self.cellWidth)
+      CellField(value: JS.isNullish(d["r"]) ? nil : JS.number(d["r"]), id: "dr-\(idx)-\(i)-\(k)\(tag)",
+                label: "\(spoken)\(limb), drop \(k + 1), reps") { v in
+        if let side { store.setSideDropField(idx, i, side, k, "r", v) } else { store.setDropField(idx, i, k, "r", v) }
+      }
+        .frame(width: dynamicType.isAccessibilitySize ? nil : Self.cellWidth)
+      Button { store.removeDropStage(idx, i, k) } label: {
+        Image(systemName: "minus.circle").foregroundStyle(.secondary).frame(width: Self.tickWidth, height: 44).contentShape(Rectangle())
+      }
+      .buttonStyle(.borderless)
+      .accessibilityLabel(side == nil ? "Remove drop \(k + 1)" : "Remove drop \(k + 1) from both sides")
+      .accessibilityIdentifier("drop-remove-\(idx)-\(i)-\(k)\(tag)")
+    }
+  }
+
+  private func addDropButton(_ spoken: String) -> some View {
+    Button { store.addDrop(idx, i) } label: {
+      Label("Add drop", systemImage: "plus").font(.footnote.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+    }
+    .buttonStyle(.borderless)
+    .accessibilityLabel("Add a drop, \(spoken)").accessibilityIdentifier("add-drop-\(idx)-\(i)")
+  }
+
+  /// One side of a per-side set: its Previous, weight and reps typed in place, its own tick.
+  private func sideLine(_ s: String, _ spoken: String) -> some View {
+    let side = row["sides"][s]
+    let name = s == "L" ? "left" : "right"
+    let prev = s == "L" ? previousSides.l : previousSides.r
+    let unit = WorkoutView.unitLabel(cfg, store.doc.unit)
+    return HStack(spacing: Self.gap) {
+      Text(prev ?? WorkoutView.dash)
+        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel(prev ?? "none").accessibilityIdentifier("prev-\(idx)-\(i)-\(s)")
+      CellField(value: JS.isNullish(side["w"]) ? nil : JS.number(side["w"]), id: "w-\(idx)-\(i)-\(s)",
+                label: "\(spoken), \(name), \(unit)") { store.setSideField(idx, i, s, "w", $0) }
+        .frame(width: dynamicType.isAccessibilitySize ? nil : Self.cellWidth)
+      CellField(value: JS.isNullish(side["r"]) ? nil : JS.number(side["r"]), id: "r-\(idx)-\(i)-\(s)",
+                label: "\(spoken), \(name), reps") { store.setSideField(idx, i, s, "r", $0) }
+        .frame(width: dynamicType.isAccessibilitySize ? nil : Self.cellWidth)
+      Tick(done: side["done"] == .bool(true), side: s, label: spoken, id: "tick-\(idx)-\(i)-\(s)") { store.toggle(idx, i, side: s) }
+    }
+  }
 
   var body: some View {
     let done = JS.truthy(row["done"])
     let warm = WorkoutModel.isWarmupRow(row)
-    let inline = WorkoutView.inline(cfg, row)
+    let layout = Live.rowLayout(cfg, row)
+    let inline = layout == .single
     let spoken = warm ? "Warm-up \(number.dropFirst())" : "Set \(number)"
     let prevText = Text(previous ?? WorkoutView.dash)
       .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)
     let lead = HStack(spacing: SetLine.gap) {
-      Text(warm ? "W" : number).font(.subheadline.weight(.bold).monospacedDigit())
-        .foregroundStyle(warm ? Theme.accent : .primary)
-        .frame(width: Self.numberWidth, height: 28)
-        .background(warm ? Theme.accent.opacity(0.18) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 6))
+      badgeCell
       prevText.frame(maxWidth: .infinity)
     }
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("\(spoken), previous \(previous ?? "none")\(inline ? "" : ", \(Labels.setLabel(cfg["id"], row, cfg, speedUnit: Labels.speedUnitOf(store.S)))")")
+    .accessibilityLabel("\(spoken), previous \(previous ?? "none"), \(Labels.setLabel(cfg["id"], row, cfg, speedUnit: Labels.speedUnitOf(store.S)))")
     .accessibilityIdentifier("set-\(idx)-\(i)")
+    // A set typed in its row: the number is its own control (the menu); Previous carries the row's name for VoiceOver.
+    let typedLead = HStack(spacing: SetLine.gap) {
+      setMenu(spoken)
+      ZStack { Color.clear; prevText }.frame(maxWidth: .infinity, minHeight: 26)   // a whole-column element, as before
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(spoken), previous \(previous ?? "none")")
+        .accessibilityIdentifier("set-\(idx)-\(i)")
+    }
+    let cells = HStack(spacing: Self.gap) {
+      CellField(value: JS.isNullish(row["w"]) ? nil : JS.number(row["w"]), id: "w-\(idx)-\(i)",
+                label: "\(spoken), \(WorkoutView.unitLabel(cfg, store.doc.unit))") { store.setField(idx, i, "w", $0) }
+        .frame(width: dynamicType.isAccessibilitySize ? nil : Self.cellWidth)
+      CellField(value: JS.isNullish(row["r"]) ? nil : JS.number(row["r"]), id: "r-\(idx)-\(i)", label: "\(spoken), reps") { store.setField(idx, i, "r", $0) }
+        .frame(width: dynamicType.isAccessibilitySize ? nil : Self.cellWidth)
+      Tick(done: done, side: nil, label: spoken, id: "tick-\(idx)-\(i)") { store.toggle(idx, i) }
+    }
 
     Group {
-      if inline {
-        let cells = HStack(spacing: Self.gap) {
-          CellField(value: JS.isNullish(row["w"]) ? nil : JS.number(row["w"]), id: "w-\(idx)-\(i)",
-                    label: "\(spoken), \(WorkoutView.unitLabel(cfg, store.doc.unit))") { store.setField(idx, i, "w", $0) }
-            .frame(width: dynamicType.isAccessibilitySize ? nil : Self.cellWidth)
-          CellField(value: JS.isNullish(row["r"]) ? nil : JS.number(row["r"]), id: "r-\(idx)-\(i)", label: "\(spoken), reps") { store.setField(idx, i, "r", $0) }
-            .frame(width: dynamicType.isAccessibilitySize ? nil : Self.cellWidth)
-          Tick(done: done, side: nil, label: spoken, id: "tick-\(idx)-\(i)") { store.toggle(idx, i) }
+      if layout == .sides {
+        // One numbered set, an L line and an R line: each side's Previous, weight, reps and tick.
+        HStack(alignment: .top, spacing: Self.gap) {
+          setMenu(spoken)
+          VStack(spacing: 0) {
+            // Each limb, then its own drop stages under it.
+            ForEach(["L", "R"], id: \.self) { s in
+              sideLine(s, spoken)
+              ForEach(Array(WorkoutModel.dropsOf(row["sides"][s]).enumerated()), id: \.offset) { k, d in dropLine(k, d, spoken, side: s) }
+            }
+            if !WorkoutModel.dropsOf(row["sides"]["L"]).isEmpty { addDropButton(spoken) }
+          }
+          .accessibilityElement(children: .contain)
+          .accessibilityLabel(spoken).accessibilityIdentifier("set-\(idx)-\(i)")
         }
+      } else if layout == .drops {
+        VStack(spacing: 0) {
+          HStack(spacing: Self.gap) { typedLead; cells }
+          ForEach(Array(WorkoutModel.dropsOf(row).enumerated()), id: \.offset) { k, d in dropLine(k, d, spoken) }
+          addDropButton(spoken)
+        }
+      } else if inline {
         if dynamicType.isAccessibilitySize {
-          VStack(alignment: .leading, spacing: 6) { lead; cells }
+          VStack(alignment: .leading, spacing: 6) { typedLead; cells }
         } else {
-          HStack(spacing: Self.gap) { lead; cells }
+          HStack(spacing: Self.gap) { typedLead; cells }
         }
       } else {
         HStack(spacing: Self.gap) {
@@ -354,19 +482,21 @@ private struct SetLine: View {
         }
       }
     }
-    .padding(.vertical, 2)
     .listRowBackground(done ? Color.green.opacity(0.16) : current ? Color(.secondarySystemFill) : Color.clear)
     .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     .listRowSeparator(.hidden)
     .swipeActions {
-      Button("Delete", role: .destructive) { store.removeSet(idx, i) }.accessibilityIdentifier("delete-set-\(idx)-\(i)")
+      if canDelete { Button("Delete", role: .destructive) { store.removeSet(idx, i) }.accessibilityIdentifier("delete-set-\(idx)-\(i)") }
       Button("Copy") { store.copySet(idx, i) }.tint(.gray)
     }
     .contextMenu {
       Button("Copy set") { store.copySet(idx, i) }
-      if warm { Button("Count as a working set") { store.makeWork(idx, i) } }
-      else if History.canBeWarmup(row) { Button("Make it a warm-up") { store.makeWarmup(idx, i) } }
-      Button("Delete set", role: .destructive) { store.removeSet(idx, i) }
+      // The same actions as the number's menu (Live.setActions): never a timed set or the last working set.
+      let actions = Live.setActions(store.active ?? [:], idx, i)
+      if actions.contains(.makeWork) { Button("Count as working set") { store.makeWork(idx, i) } }
+      if actions.contains(.makeWarmup) { Button("Make warm-up") { store.makeWarmup(idx, i) } }
+      if actions.contains(.addDrop) { Button("Add drop") { store.addDrop(idx, i) } }
+      if canDelete { Button("Delete set", role: .destructive) { store.removeSet(idx, i) } }
     }
   }
 }
@@ -382,15 +512,20 @@ private struct CellField: View {
   @FocusState private var focused: Bool
 
   var body: some View {
-    TextField("", text: $text, prompt: Text(shown).foregroundStyle(.secondary))
+    // The field itself is 44 points tall (what a tap hits); the paint is a separate layer behind it, 34 points tall, so
+    // rows read as a table. Painting the field itself shrank its frame and its tap area to the paint (iOS 27).
+    ZStack {
+      RoundedRectangle(cornerRadius: 7).fill(Color(.tertiarySystemFill))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(focused ? Theme.accent : .clear, lineWidth: 1.5))
+        .padding(.vertical, 5)
+        .accessibilityHidden(true)
+      TextField("", text: $text, prompt: Text(shown).foregroundStyle(.secondary))
       .keyboardType(.decimalPad)
       .multilineTextAlignment(.center)
       .font(.body.weight(.semibold).monospacedDigit())
       .lineLimit(1).minimumScaleFactor(0.6)
       .focused($focused)
       .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
-      .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
-      .overlay(RoundedRectangle(cornerRadius: 8).stroke(focused ? Theme.accent : .clear, lineWidth: 1.5))
       .accessibilityLabel(label)
       .accessibilityValue(shown.isEmpty ? "empty" : shown)
       .accessibilityIdentifier(id)
@@ -401,12 +536,16 @@ private struct CellField: View {
         guard focused, let v = NumberField.parse(t), v != value else { return }
         commit(v)
       }
+    }
+    .contentShape(Rectangle())
+    .onTapGesture { focused = true }
   }
 
   private var shown: String { value.map { Labels.local($0, .current) } ?? "" }
 }
 
-/// Green when done, a quiet square when not; "L"/"R" inside for a side.
+/// Done: a filled green square with a check. Open: an empty outlined square (the check appears only when done), so
+/// the two differ in shape, not only in colour. "L"/"R" inside for a side.
 private struct Tick: View {
   let done: Bool
   let side: String?
@@ -416,17 +555,17 @@ private struct Tick: View {
   var body: some View {
     Button(action: action) {
       ZStack {
-        RoundedRectangle(cornerRadius: 8).fill(done ? Theme.go : Color(.tertiarySystemFill))
+        if done { RoundedRectangle(cornerRadius: 7).fill(Theme.go) }
+        else { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(.tertiaryLabel), lineWidth: 1.5) }
         if let side { Text(side).font(.subheadline.weight(.bold)).foregroundStyle(done ? Theme.onGo : .secondary) }
-        else { Image(systemName: "checkmark").font(.subheadline.weight(.bold)).foregroundStyle(done ? Theme.onGo : .secondary) }
+        else if done { Image(systemName: "checkmark").font(.subheadline.weight(.heavy)).foregroundStyle(Theme.onGo) }
       }
-      .frame(width: 40, height: 40)
+      .frame(width: 34, height: 34)
       .frame(width: SetLine.tickWidth, height: 44).contentShape(Rectangle())
     }
     .buttonStyle(.borderless)
     .accessibilityLabel([label, side.map { $0 == "L" ? "left" : "right" }].compactMap { $0 }.joined(separator: ", "))
-    .accessibilityValue(done ? "Done" : "Not done")
-    .accessibilityAddTraits(done ? .isSelected : [])
+    .accessibilityValue(done ? "Done" : "Not done")   // the state is the value: no Selected trait (it was on open sets too)
     .accessibilityIdentifier(id)
   }
 }
@@ -434,7 +573,7 @@ private struct Tick: View {
 /// The toolbar's Finish: a filled green word, set apart from the orange of the exercises.
 struct FinishButton: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label.font(.headline).foregroundStyle(Theme.onGo)
+    configuration.label.font(.headline).foregroundStyle(Theme.onGo).lineLimit(1).fixedSize()   // one word, one line
       .padding(.horizontal, 14).frame(minHeight: 34)
       .background(Theme.go.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 8))
       .frame(minHeight: 44).contentShape(Rectangle())
@@ -458,7 +597,7 @@ private struct Panel: View {
         let cfg = WorkoutView.cfg(entries[c.idx])
         let sideName = (c.side ?? row["side"]?.string).map { $0 == "L" ? " · left" : " · right" } ?? ""
         HStack {
-          Text("\(Today.exerciseName(entries[c.idx]["id"])) · set \(WorkoutView.number(sets, c.i))\(sideName)")
+          Text("\(Today.exerciseName(entries[c.idx]["id"])) · set \(WorkoutModel.setNumber(sets, c.i))\(sideName)")
             .font(.subheadline).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("panel-title")
           Button(action: close) { Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle()) }
@@ -514,7 +653,7 @@ private struct RestLine: View {
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { ctx in
-      let left = rest.ends.timeIntervalSince(ctx.date)
+      let left = rest.left(at: ctx.date)
       HStack {
         Text(left > 0 ? "Rest \(History.fmtSec(.num(left.rounded(.up))))" : "Rest over").font(.title3.weight(.semibold).monospacedDigit())
           .accessibilityIdentifier("rest-time")
@@ -528,10 +667,14 @@ private struct RestLine: View {
   }
 }
 
-/// After saving: how long, how many sets, the volume, the records. Then Done.
+/// After Finish: whether the workout is on this phone yet (Saving…, Saved, or Not saved with Try again), how long, how
+/// many sets, the volume, the records. "Saved" and the success buzz only once the write holding it has succeeded;
+/// until then the finished workout is kept in memory (and in History), and a failed write can be tried again.
 private struct SummaryView: View {
   let finished: Live.Finished
   let unit: String
+  let state: GymStore.SaveState?
+  let retry: (() -> Void)?
   let done: () -> Void
 
   var body: some View {
@@ -539,6 +682,13 @@ private struct SummaryView: View {
     let vol = JS.number(w["vol"])
     NavigationStack {
       List {
+        if state == .failed {
+          Section {
+            Text("Not saved on this phone yet: it could not write the file. The workout is kept while the app stays open.")
+              .foregroundStyle(.red).accessibilityIdentifier("summary-not-saved")
+            if let retry { Button("Try again", action: retry).frame(minHeight: 44).accessibilityIdentifier("summary-retry") }
+          }
+        }
         Section {
           Text("\(Today.num(vol)) \(unit)").font(.largeTitle.weight(.bold).monospacedDigit())
             .accessibilityIdentifier("summary-volume")
@@ -554,15 +704,25 @@ private struct SummaryView: View {
         }
       }
       .listStyle(.plain)
-      .navigationTitle("Saved")
+      .navigationTitle(Self.title(state))
       .navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .principal) { Text(Self.title(state)).font(.headline).accessibilityIdentifier("summary-state") } }
       .safeAreaInset(edge: .bottom) {
         Button("Done", action: done).buttonStyle(PrimaryButton()).accessibilityIdentifier("summary-done").padding()
       }
     }
-    .onAppear { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+    .onChange(of: state, initial: true) { _, s in if s == .saved { UINotificationFeedbackGenerator().notificationOccurred(.success) } }
     .accessibilityElement(children: .contain)  // a container: its own id must not replace the buttons' ids
     .accessibilityIdentifier("summary")
+  }
+
+  static func title(_ s: GymStore.SaveState?) -> String {
+    switch s {
+    case .saved?: "Saved"
+    case .failed?: "Not saved"
+    case .demo?: "Finished (demo, not saved)"
+    case .pending?, nil: "Saving…"
+    }
   }
 }
 

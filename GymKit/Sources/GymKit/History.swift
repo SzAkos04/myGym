@@ -41,7 +41,7 @@ public enum History {
 
   /// mm:ss for a work duration.
   public static func fmtSec(_ sec: JSON?) -> String {
-    let n = Int(JS.max(0, JS.round(JS.or0(sec))))
+    let n = JS.int(JS.round(JS.or0(sec)), 0, 1_000_000_000)
     return "\(n / 60):" + (n % 60 < 10 ? "0" : "") + "\(n % 60)"
   }
 
@@ -274,6 +274,29 @@ public enum History {
   /// session's k-th warm-up and the k-th working set with its k-th working set; a set not done then stays a gap.
   /// Only today's row kinds are read, never its numbers, so typing, ticking or adding a set leaves it as it was.
   public static func previousLabels(_ S: JSON?, _ entry: JSON, active: JSON?, locale: Locale = Labels.posix) -> [String?] {
+    let unit = S["unit"]?.string ?? "kg"
+    return previousRows(S, entry, active: active).map { m in
+      m.map { previousText($0.row, $0.target, unit: unit, speedUnit: Labels.speedUnitOf(S), locale: locale) + ($0.warm ? " (W)" : "") }
+    }
+  }
+
+  /// Previous for a per-side set, one line per side: what that side did last time ("20 kg × 8", "0 kg × 8"), nil where
+  /// it has none (not done, or no earlier set). Last time not split by side: its whole line on L, nothing on R.
+  public static func previousSideLabels(_ S: JSON?, _ entry: JSON, active: JSON?, locale: Locale = Labels.posix) -> [(l: String?, r: String?)] {
+    let unit = S["unit"]?.string ?? "kg"
+    return previousRows(S, entry, active: active).map { m in
+      guard let m else { return (nil, nil) }
+      let w = m.warm ? " (W)" : ""
+      guard WorkoutModel.isSideSet(m.row) else { return (previousText(m.row, m.target, unit: unit, speedUnit: Labels.speedUnitOf(S), locale: locale) + w, nil) }
+      let one = { (k: String) -> String? in
+        m.row["sides"][k]["done"] == .bool(true) ? sideText(m.row["sides"][k], m.target, unit: unit, locale: locale) + w : nil
+      }
+      return (one("L"), one("R"))
+    }
+  }
+
+  /// Last time's same set for each of today's rows (warm-ups matched to warm-ups), with that entry's settings.
+  static func previousRows(_ S: JSON?, _ entry: JSON, active: JSON?) -> [(row: JSON, target: JSON, warm: Bool)?] {
     let exId = entry["id"]
     let mode = modeOf(entryCfg(entry))
     let cutoff = workoutAt(active)
@@ -290,35 +313,46 @@ public enum History {
       best = (at, rows.filter(WorkoutModel.isWarmupRow), work, entryCfg(es[0]))
     }
     let today = JS.arrayOf(entry["sets"])
-    let unit = S["unit"]?.string ?? "kg"
     return today.indices.map { i in
       guard let b = best else { return nil }
       let warm = WorkoutModel.isWarmupRow(today[i])
       let k = today.prefix(i).filter { WorkoutModel.isWarmupRow($0) == warm }.count
       let pool = warm ? b.warm : b.work
       guard k < pool.count, WorkoutModel.hasCompletedWork(pool[k]) else { return nil }
-      return previousText(pool[k], b.target, unit: unit, speedUnit: Labels.speedUnitOf(S), locale: locale) + (warm ? " (W)" : "")
+      return (pool[k], b.target, warm)
     }
+  }
+
+  /// One side's (or one set's) load × reps as Previous writes it: "62.5 kg × 6", "BW × 12", "+10 kg × 12".
+  static func sideText(_ s: JSON?, _ cfg: JSON, unit: String, locale: Locale) -> String {
+    let n = { (v: JSON?) in Labels.local(JS.number(v), locale) }
+    let meaning = Dumbbells.dbLoadOf(cfg["dbLoad"]).flatMap { ["each", "total"].contains($0) ? " \($0)" : nil } ?? ""
+    if isBw(cfg) { return JS.gt(s["w"], 0) ? "+\(n(s["w"])) \(unit) × \(n(s["r"]))" : "BW × \(n(s["r"]))" }
+    // A limb's drops after it, as the web writes a drop set (Labels.setLabel): "30 kg × 8 ↘ 25×8".
+    let drops = WorkoutModel.dropsOf(s).filter { JS.or0(Optional($0)["r"]) > 0 }.map { " ↘ \(n($0["w"]))×\(n($0["r"]))" }.joined()
+    return "\(n(s["w"])) \(unit)\(Exercises.isAssisted(cfg) ? " assist" : meaning) × \(n(s["r"]))" + drops
   }
 
   /// One logged set as the Previous column writes it: "62.5 kg × 6", "BW × 12", "+10 kg × 12", "20 kg each × 8",
   /// "L 10 kg × 8 · R —". Drop sets, rest-pause, timed and cardio sets keep the web's own line (Labels.setLabel).
-  public static func previousText(_ row: JSON, _ cfg: JSON, unit: String, speedUnit: String, locale: Locale) -> String {
+  /// `effort`: a saved workout's detail, which also says "F" for a set to failure and the RIR/RPE logged (per side).
+  public static func previousText(_ row: JSON, _ cfg: JSON, unit: String, speedUnit: String, locale: Locale, effort: Bool = false) -> String {
     let n = { (v: JSON?) in Labels.local(JS.number(v), locale) }
     let plain = { (r: JSON) in WorkoutModel.dropsOf(r).isEmpty && WorkoutModel.clustersOf(r).isEmpty }
     guard modeOf(cfg) == "reps", plain(row), WorkoutModel.isSideSet(row) ? ["L", "R"].allSatisfy({ plain(row["sides"][$0] ?? .null) }) : true else {
       return Labels.setLabel(cfg["id"], row, cfg, speedUnit: speedUnit)
     }
-    let meaning = Dumbbells.dbLoadOf(cfg["dbLoad"]).flatMap { ["each", "total"].contains($0) ? " \($0)" : nil } ?? ""
-    let one = { (s: JSON?) -> String in
-      let reps = n(s["r"])
-      if isBw(cfg) { return JS.gt(s["w"], 0) ? "+\(n(s["w"])) \(unit) × \(reps)" : "BW × \(reps)" }
-      return "\(n(s["w"])) \(unit)\(Exercises.isAssisted(cfg) ? " assist" : meaning) × \(reps)"
+    let one = { (s: JSON?) in sideText(s, cfg, unit: unit, locale: locale) }
+    let tail = { (s: JSON?) -> String in
+      guard effort, let k = ["rir", "rpe"].first(where: { !JS.isNullish(s[$0]) }) else { return "" }
+      return " (\(k.uppercased()) \(n(s[k])))"
     }
+    let fail = effort && WorkoutModel.isFailureSet(row) ? " F" : ""
     if WorkoutModel.isSideSet(row) {
-      return ["L", "R"].map { k in "\(k) " + (row["sides"][k]["done"] == .bool(true) ? one(row["sides"][k]) : "—") }.joined(separator: " · ")
+      return ["L", "R"].map { k in "\(k) " + (row["sides"][k]["done"] == .bool(true) ? one(row["sides"][k]) + tail(row["sides"][k]) : "—") }
+        .joined(separator: " · ") + fail
     }
-    return one(row)
+    return one(row) + fail + tail(row)
   }
 
   /// An entry's settings with its exercise id, as the workout screen reads them.
@@ -376,6 +410,9 @@ public enum History {
   // MARK: building a session's rows
 
   public static let maxPlannedWarmups = 5
+  /// The most rows one exercise is read as (set counts, drops): the editor adds up to RoutineDraft.maxSets, but a
+  /// document can say anything, and a count past what a phone can hold is read as this rather than trapped on.
+  public static let maxRows = 100
 
   /// The rows a planned exercise starts with: its work sets, after however many warm-ups the routine asks for.
   /// `options`: rid, preferLast, useTarget, planReps, step (a number, or the owned dumbbells as an array).
@@ -397,14 +434,36 @@ public enum History {
     return JS.truthy(b) ? JS.number(b) : 0
   }
 
-  /// `n` as a JS loop bound `for (i = 0; i < n; i++)`.
-  static func loopCount(_ n: Double) -> Int { n.isNaN || n <= 0 ? 0 : Int(n.rounded(.up)) }
+  /// The working sets an exercise starts with, as Home, the editor and the workout all count them: its count (2.5 is
+  /// 3, as the web's loop runs), one when it has none or nonsense, and at most what maxRows holds: a timed per-side set
+  /// is a left row and a right row, so 50 of those. The stored count is never changed by reading it.
+  public static func setCount(_ cfg: JSON?) -> Int {
+    let n = JS.number(cfg["sets"])
+    let cap = modeOf(cfg) == "time" && isPerSide(cfg) ? maxRows / 2 : maxRows
+    return n.isNaN || n < 1 ? 1 : JS.int(n.rounded(.up), 1, cap)
+  }
+
+  /// Whether the saved count is more than a workout can hold (setCount is less than it): the editor says so, and
+  /// leaves the saved number alone.
+  public static func storedBeyondRows(_ cfg: JSON?) -> Bool {
+    let n = JS.number(cfg["sets"])
+    return !n.isNaN && n.rounded(.up) > Double(setCount(cfg))
+  }
+
+  /// A workout's length in whole minutes (0 without a start and a later end).
+  public static func durationMins(_ w: JSON?) -> Int {
+    let start = JS.number(w["start"]), end = JS.number(w["end"])
+    return end > start ? JS.int(((end - start) / 60000).rounded(), 0, 1_000_000_000) : 0
+  }
+
+  /// `n` as a JS loop bound `for (i = 0; i < n; i++)`, at most maxRows.
+  static func loopCount(_ n: Double) -> Int { n.isNaN || n <= 0 ? 0 : JS.int(n.rounded(.up), 0, maxRows) }
 
   static func buildWorkSets(_ S: JSON?, _ cfg: JSON?, _ options: Obj) -> [JSON] {
     let preferLast = JS.truthy(options["preferLast"]), useTarget = JS.truthy(options["useTarget"])
     let last = lastEntryFor(S, cfg["id"], options["rid"])
     let lastSets = JS.arrayOf(last?["sets"])
-    let n = JS.max(1, JS.truthy(cfg["sets"]) ? JS.number(cfg["sets"]) : 1)
+    let n = setCount(cfg)
     let mode = modeOf(cfg)
     var sets: [JSON] = []
     let at = { (i: Int) -> JSON? in i < lastSets.count ? lastSets[i] : lastSets.last }
@@ -412,7 +471,7 @@ public enum History {
     let planReps = JS.truthy(options["planReps"]) && !preferLast && JS.gt(cfg["reps"], 0)
 
     if mode == "cardio" {
-      for i in 0..<loopCount(n) {
+      for i in 0..<n {
         let prev = prevAt(i)
         var row: Obj = ["done": .bool(false)]
         row["min"] = prev != nil ? prev["min"] : (JS.truthy(cfg["min"]) ? cfg["min"] : .number(20))
@@ -423,8 +482,8 @@ public enum History {
       return sets
     }
     if mode == "time" {
-      let count = isPerSide(cfg) ? n * 2 : n
-      for i in 0..<loopCount(count) {
+      // A per-side set is two rows, L then R: whole pairs only.
+      for i in 0..<(isPerSide(cfg) ? n * 2 : n) {
         let prev = prevAt(i)
         let carried = prev != nil && JS.gt(prev["sec"], 0) ? prev : nil
         var row: Obj = ["done": .bool(false)]
@@ -436,7 +495,7 @@ public enum History {
       return sets
     }
     let conf = S["exWeights"][JS.string(cfg["id"])]
-    for i in 0..<loopCount(n) {
+    for i in 0..<n {
       let prev = prevAt(i)
       let usable = prev != nil && JS.gt(prev["r"], 0) ? prev : nil
       let lastRegular = last != nil ? at(i) : nil

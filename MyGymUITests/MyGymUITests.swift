@@ -402,7 +402,8 @@ final class MyGymUITests: XCTestCase {
     XCTAssertTrue(shows(el("cfg-sets-plus")))
     el("cfg-sets-plus").tap()
     el("config-done").tap()
-    XCTAssertTrue(el("routine-ex-0").label.contains("4 ×"), el("routine-ex-0").label)
+    // The set count is shown once, on the count control beside the name (not repeated in the name's line).
+    XCTAssertEqual(el("routine-sets-0-plus").value as? String, "4 sets")
     el("routine-save").tap()
     app.navigationBars.buttons.firstMatch.tap()
     let arms = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'routine-' AND label CONTAINS 'Arms'")).firstMatch
@@ -574,6 +575,8 @@ final class MyGymUITests: XCTestCase {
       let panel = el("panel").exists ? el("panel").frame : .zero
       let panelOwn = Set(el("panel").exists ? el("panel").descendants(matching: .any).allElementsBoundByIndex.map { "\($0.frame)" } : [])
       let navBar = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame : .zero
+      // The running workout's bar is glass over the list like the tab bar: rows under it are not its text.
+      let bar = el("resume").exists ? el("resume").frame : .zero
       try app.performAccessibilityAudit(for: .contrast) { issue in
         // Not ours: iOS's own secondary greys ("nearly passed"), disabled controls, the navigation bar's glass buttons
         // (iOS draws them; the audit reads the glass, not the word), rows scrolled under the see-through tab bar or
@@ -581,6 +584,7 @@ final class MyGymUITests: XCTestCase {
         let fade = panel.insetBy(dx: 0, dy: -40)
         let under = issue.element.map { e in
           e.frame.intersects(tabBar) || navBar.contains(e.frame) || (e.frame.intersects(fade) && !panelOwn.contains("\(e.frame)"))
+            || (e.frame.intersects(bar) && e.identifier != "resume")
         } == true
         if !(issue.compactDescription.contains("nearly") || issue.element?.isEnabled == false || under) {
           found.append("\(mode == .dark ? "dark" : "light") · \(name): \(issue.element?.label ?? "?") \(issue.element.map { "\($0.elementType.rawValue) \($0.frame)" } ?? "") – \(issue.compactDescription)")
@@ -822,7 +826,7 @@ final class MyGymUITests: XCTestCase {
     for _ in 0..<4 where !open.isHittable { app.swipeUp() }
     open.tap()
     XCTAssertTrue(shows(el("screen.exercises")))
-    XCTAssertTrue(app.searchFields.firstMatch.exists)
+    XCTAssertTrue(shows(app.searchFields.firstMatch), "the search field, once the screen has slid in")
     let any = { (l: String) in self.app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", l)).firstMatch }
     XCTAssertTrue(shows(any("Any Body Part")) && any("Any Category").exists, app.debugDescription)
     XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'exercise-'")).firstMatch.exists, "the list, A to Z")
@@ -845,6 +849,10 @@ final class MyGymUITests: XCTestCase {
     XCTAssertTrue(shows(r))
     r.tap()
     XCTAssertTrue(shows(el("routine-sets-0")))
+    // The count sits under the name, not beside it: the name keeps the row's width.
+    XCTAssertGreaterThanOrEqual(el("routine-sets-0").frame.minY, el("routine-ex-0").frame.maxY - 1, "count below the name")
+    XCTAssertGreaterThan(el("routine-ex-0").frame.width, app.frame.width * 0.6, "the name gets the row's width")
+    XCTAssertTrue(el("routine-sets-0-minus").isHittable)
     XCTAssertTrue(el("routine-sets-0-plus").isHittable)
     XCTAssertTrue(el("routine-sets-0-plus").label.hasPrefix("More sets"), el("routine-sets-0-plus").label)
     shot("routine editor, largest text")
@@ -852,5 +860,940 @@ final class MyGymUITests: XCTestCase {
     XCTAssertTrue(shows(el("routine-save")))
     app.navigationBars.buttons["Cancel"].tap()
     app.buttons["Discard changes"].tap()
+  }
+
+  /// A profile on disk with the demo's Pull Day (5 exercises) on today's weekday and two templates (Pull, Push).
+  private func launchWithPullToday() -> String {
+    let dir = freshDataDir()
+    app.terminate()
+    app.launchEnvironment = ["MYGYM_DATA_DIR": dir, "MYGYM_SEED": "demo"]
+    app.launch()
+    XCTAssertTrue(shows(el("screen.home")))
+    app.terminate()
+    let url = URL(fileURLWithPath: dir).appendingPathComponent("state.json")
+    var doc = try! JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+    let routines = doc["routines"] as! [[String: Any]]
+    let pull = routines.first { ($0["name"] as? String) == "Pull Day" }!, push = routines.first { ($0["name"] as? String) == "Push Day" }!
+    doc["routines"] = [pull, push]
+    doc["week"] = [String(Calendar.current.component(.weekday, from: Date()) - 1): [pull["id"]!]]
+    doc["dayPlan"] = [String: Any]()
+    try! JSONSerialization.data(withJSONObject: doc).write(to: url)
+    app.launch()
+    XCTAssertTrue(shows(el("screen.home")))
+    return dir
+  }
+
+  /// Start Workout with 5 exercises today and 2 templates: Start in the top third, a whole template card above the
+  /// tab bar, and every exercise one tap away.
+  func testStartWorkoutShowsTodayAndATemplateAboveTheBar() {
+    _ = launchWithPullToday()
+    XCTAssertTrue(shows(el("start-today")))
+    XCTAssertLessThanOrEqual(el("start-today").frame.maxY, app.frame.height / 3, "Start in the top third")
+    let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'start-' AND identifier != 'start-today'")).firstMatch
+    XCTAssertTrue(shows(card))
+    XCTAssertLessThanOrEqual(card.frame.maxY, app.tabBars.firstMatch.frame.minY, "a whole template card above the bar")
+    shot("Start Workout, scheduled")
+    el("show-all").tap()
+    let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'next-'"))
+    XCTAssertTrue(shows(rows.firstMatch))
+    XCTAssertEqual(rows.count, 5, "every exercise of the day")
+  }
+
+  /// The session note is kept as it is typed: the app sent to the background and killed, it is still there, and the
+  /// workout saves with "Saved" on the summary.
+  func testASessionNoteSurvivesTheAppBeingKilled() {
+    _ = launchWithPullToday()
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("screen.workout")))
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'exercise-' AND NOT identifier BEGINSWITH 'exercise-menu'")).firstMatch.tap()
+    XCTAssertTrue(shows(el("entry-note")))
+    el("entry-note").tap()
+    el("entry-note").typeText("Grip wider")
+    XCUIDevice.shared.press(.home)
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(shows(el("screen.workout")), "the session opens again")
+    let note = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'session-note-' AND label CONTAINS 'Grip wider'")).firstMatch
+    XCTAssertTrue(shows(note), "the note survived")
+    el("tick-0-0").tap()
+    save("Discard unfinished and save")
+    XCTAssertTrue(shows(el("summary-state"), 5))
+    let saved = el("summary-state")
+    for _ in 0..<10 where saved.label != "Saved" { _ = saved.waitForExistence(timeout: 0.3) }
+    XCTAssertEqual(saved.label, "Saved")
+  }
+
+  /// Opening Settings writes nothing; Export writes the backup file, on that tap only.
+  func testOpeningSettingsDoesNotExport() {
+    let dir = launchWithPullToday()
+    let export = URL(fileURLWithPath: dir).appendingPathComponent("export").path
+    el("menu-settings").tap()
+    XCTAssertTrue(shows(el("settings-export")))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: export), "no export file from opening Settings")
+    el("settings-export").tap()
+    let files = { (try? FileManager.default.contentsOfDirectory(atPath: export)) ?? [] }
+    for _ in 0..<10 where files().isEmpty { _ = app.wait(for: .runningForeground, timeout: 0.3) }
+    XCTAssertEqual(files().count, 1, "Export wrote one file")
+  }
+
+  /// A routine on today with a set count no phone can hold (an imported document can say anything): Start Workout
+  /// opens on a cold launch, the prescription expands, and the workout starts, at the most rows the app reads.
+  func testAnAbsurdSetCountOpensExpandsAndStarts() {
+    let dir = launchWithPullToday()
+    app.terminate()
+    let url = URL(fileURLWithPath: dir).appendingPathComponent("state.json")
+    var doc = try! JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+    var routines = doc["routines"] as! [[String: Any]]
+    var ex = routines[0]["ex"] as! [[String: Any]]
+    ex[0]["sets"] = 1e100
+    routines[0]["ex"] = ex
+    doc["routines"] = routines
+    try! JSONSerialization.data(withJSONObject: doc).write(to: url)
+    app.launch()
+    XCTAssertTrue(shows(el("start-today")), "Start Workout opens")
+    el("show-all").tap()
+    let first = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'next-'")).firstMatch
+    XCTAssertTrue(shows(first))
+    XCTAssertTrue(first.label.contains("100 ×"), first.label)
+    shot("Absurd set count, expanded")
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("screen.workout")), "the workout starts")
+    XCTAssertTrue(shows(el("set-0-99")) || el("set-0-0").exists)
+  }
+
+  /// A saved workout with a warm-up, a set to failure at RIR 0 and a precise load, in en_US and in hu_HU: the detail
+  /// keeps W, 1, 2, the exact load in the phone's decimal mark and the effort; the card's volume uses the same mark.
+  private func launchWithEffortHistory(_ locale: String) {
+    let dir = freshDataDir()
+    let now = Date().timeIntervalSince1970 * 1000
+    let day = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
+    let sets: [[String: Any]] = [
+      ["w": 40, "r": 10, "done": true, "warmup": true],
+      ["w": 102.25, "r": 8, "done": true, "failure": true, "rir": 0],
+      ["w": 102.25, "r": 6, "done": true, "rpe": 9.5],
+    ]
+    let w: [String: Any] = ["id": "w1", "d": day, "start": now - 3_600_000, "end": now, "name": "Effort day", "vol": 3210,
+                            "entries": [["id": "0025", "target": ["mode": "reps", "sets": 2, "reps": 8], "sets": sets]]]
+    let doc: [String: Any] = ["unit": "kg", "workouts": [w], "routines": [[String: Any]]()]
+    try! JSONSerialization.data(withJSONObject: doc).write(to: URL(fileURLWithPath: dir).appendingPathComponent("state.json"))
+    app.terminate()
+    app.launchEnvironment = ["MYGYM_DATA_DIR": dir]
+    app.launchArguments = ["-AppleLocale", locale, "-AppleLanguages", "(en)"]
+    app.launch()
+    tab("History")
+  }
+
+  func testHistoryDetailKeepsEffortInEnglishAndHungarian() {
+    for (locale, load, vol) in [("en_US", "102.25", "3.2 t"), ("hu_HU", "102,25", "3,2 t")] {
+      launchWithEffortHistory(locale)
+      let card = el("workout-w1")
+      XCTAssertTrue(shows(card), locale)
+      XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", vol)).firstMatch.exists || card.label.contains(vol), "\(locale): \(card.label)")
+      shot("History card \(locale)")
+      card.tap()
+      XCTAssertTrue(shows(el("detail-line-1")), locale)
+      XCTAssertEqual((0..<3).map { el("detail-set-\($0)").label }, ["Warm-up 1", "Set 1", "Set 2"], locale)
+      XCTAssertEqual(el("detail-line-1").label, "\(load) kg × 8 F (RIR 0)", locale)
+      XCTAssertEqual(el("detail-line-2").label, "\(load) kg × 6 (RPE \(locale == "hu_HU" ? "9,5" : "9.5"))", locale)
+      shot("History detail \(locale)")
+    }
+  }
+
+  /// The finish cannot be written (the data folder read-only): the summary says so and offers Try again; once the
+  /// folder is writable Try again says Saved, and a restart finds exactly one workout and no running one.
+  func testAFinishThatCannotBeWrittenSaysSoAndRetries() throws {
+    let dir = launchWithPullToday()
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("screen.workout")))
+    el("tick-0-0").tap()
+    let fm = FileManager.default, state = URL(fileURLWithPath: dir).appendingPathComponent("state.json").path
+    try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir)
+    try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: state)
+    defer {
+      try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir)
+      try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: state)
+    }
+    save("Discard unfinished and save")
+    XCTAssertTrue(shows(el("summary-not-saved"), 5), "the summary says it is not saved")
+    XCTAssertNotEqual(el("summary-state").label, "Saved")
+    shot("Summary, not saved")
+    el("summary-retry").tap()
+    XCTAssertTrue(shows(el("summary-not-saved"), 2), "still failing: still says so")
+    try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir)
+    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: state)
+    el("summary-retry").tap()
+    let saved = el("summary-state")
+    for _ in 0..<10 where saved.label != "Saved" { _ = saved.waitForExistence(timeout: 0.3) }
+    XCTAssertEqual(saved.label, "Saved")
+    shot("Summary, saved after retry")
+    app.terminate()
+    let doc = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: state))) as! [String: Any]
+    XCTAssertTrue(doc["active"] == nil || doc["active"] is NSNull, "no running workout on disk")
+    let mine = (doc["workouts"] as! [[String: Any]]).filter { ($0["name"] as? String) == "Pull Day" && ($0["d"] as? String) != nil }
+    let todays = mine.filter { ($0["end"] as? Double ?? 0) > Date().timeIntervalSince1970 * 1000 - 600_000 }
+    XCTAssertEqual(todays.count, 1, "exactly one finished workout")
+  }
+
+  /// The last set of an exercise offers no Delete, by swipe or by its menu; the finish question fits the session:
+  /// empty, nothing ticked, part ticked. The outer edge of a weight field focuses it.
+  func testDeleteGatingFinishQuestionsAndFieldEdges() {
+    _ = launchWithPullToday()
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("screen.workout")))
+    // Outer edge of the first weight field: 3 points in from its left edge.
+    let w = app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH 'w-0-'")).firstMatch
+    XCTAssertTrue(shows(w))
+    w.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 3, dy: w.frame.height / 2)).tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 2), "the edge of the field focuses it")
+    XCTAssertTrue((w.value(forKey: "hasKeyboardFocus") as? Bool) == true)
+    let r = app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH 'r-0-'")).firstMatch
+    r.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0)).withOffset(CGVector(dx: -3, dy: r.frame.height / 2)).tap()
+    XCTAssertTrue((r.value(forKey: "hasKeyboardFocus") as? Bool) == true, "the right edge of the reps field focuses it")
+    el("keyboard-done").tap()
+    // Nothing ticked: only "Tick all and save".
+    el("finish").tap()
+    var alert = app.alerts.firstMatch
+    XCTAssertTrue(shows(alert))
+    XCTAssertEqual(alert.staticTexts.firstMatch.label, "Nothing ticked yet")
+    XCTAssertTrue(alert.buttons["Tick all and save"].exists && !alert.buttons["Discard unfinished and save"].exists)
+    alert.buttons["Cancel"].firstMatch.tap()
+    // Down to one set on exercise 0, then no Delete for it.
+    let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tick-0-'"))
+    while rows.count > 1 {
+      let last = el("set-0-\(rows.count - 1)")
+      last.swipeLeft()
+      let del = el("delete-set-0-\(rows.count - 1)")
+      XCTAssertTrue(shows(del, 2), "a set that is not the last has Delete"); del.tap()
+    }
+    el("set-0-0").swipeLeft()
+    XCTAssertFalse(el("delete-set-0-0").waitForExistence(timeout: 1), "no swipe Delete on the last set")
+    el("screen.workout").tap()
+    el("set-0-0").press(forDuration: 1.2)
+    XCTAssertTrue(app.collectionViews.buttons.firstMatch.waitForExistence(timeout: 2) || app.buttons.count > 0)
+    XCTAssertFalse(app.buttons["Delete set"].exists, "no Delete set in the menu of the last set")
+    shot("Last set, its menu")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+    // One ticked, more open: both answers.
+    el("tick-0-0").tap()
+    el("finish").tap()
+    alert = app.alerts.firstMatch
+    XCTAssertTrue(shows(alert))
+    XCTAssertTrue(alert.staticTexts.firstMatch.label.hasSuffix("still open"), alert.staticTexts.firstMatch.label)
+    XCTAssertTrue(alert.buttons["Tick all and save"].exists && alert.buttons["Discard unfinished and save"].exists)
+    shot("Finish, part ticked")
+    alert.buttons["Discard unfinished and save"].tap()
+    XCTAssertTrue(shows(el("summary-done"), 5)); el("summary-done").tap()
+    // An empty workout: saved as it is.
+    XCTAssertTrue(shows(el("quick-start")) || { for _ in 0..<6 { app.swipeUp() }; return el("quick-start").exists }())
+    el("quick-start").tap()
+    if shows(app.navigationBars["Add exercise"], 2) { app.navigationBars["Add exercise"].buttons["Cancel"].tap() }   // it opens on the picker
+    XCTAssertTrue(shows(el("finish")))
+    el("finish").tap()
+    alert = app.alerts.firstMatch
+    XCTAssertTrue(shows(alert))
+    XCTAssertEqual(alert.staticTexts.firstMatch.label, "Save this workout?")
+    XCTAssertTrue(alert.buttons["Save"].exists, alert.debugDescription)
+    shot("Finish, empty")
+    alert.buttons["Save"].tap()
+    XCTAssertTrue(shows(el("summary-done"), 5), "an empty workout saves")
+  }
+
+  /// A session note: typed, the detail closed and opened again, edited, then the workout saved: the saved workout's
+  /// page shows the edited note.
+  func testASessionNoteEditedAndSavedIsInHistory() {
+    _ = launchWithPullToday()
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("screen.workout")))
+    let ex = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'exercise-' AND NOT identifier BEGINSWITH 'exercise-menu' AND identifier != 'exercise-done'")).firstMatch
+    ex.tap()
+    XCTAssertTrue(shows(el("entry-note")))
+    el("entry-note").tap(); el("entry-note").typeText("Grip wider")
+    el("exercise-done").tap()
+    ex.tap()
+    XCTAssertTrue(shows(el("entry-note")))
+    XCTAssertEqual(el("entry-note").value as? String, "Grip wider", "kept through an ordinary dismissal")
+    el("entry-note").coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()   // the caret at the end
+    el("entry-note").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "narrow")
+    el("exercise-done").tap()
+    el("tick-0-0").tap()
+    save("Discard unfinished and save")
+    XCTAssertTrue(shows(el("summary-done"), 5)); el("summary-done").tap()
+    // A tab tapped while the summary is still sliding away is dropped (native; round 1's navigation notes): wait.
+    XCTAssertTrue(el("summary-done").waitForNonExistence(timeout: 3))
+    tab("History")
+    if !shows(el("screen.history"), 2) { tab("History") }
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workout-'")).firstMatch.tap()
+    XCTAssertTrue(shows(app.staticTexts["Grip narrow"]), "the edited note is in the saved workout")
+  }
+
+  /// Workout → History → a workout → Plan → History (the workout still open there) → Back; the last History row
+  /// after scrolling to the end opens its own workout; a sheet and the keyboard open and close; a tap on the tab bar
+  /// behind a sheet does nothing; a workout started, hidden, resumed and finished. Run while the screen is recorded.
+  func testNavigationAudit() {
+    _ = launchWithPullToday()
+    tab("History"); XCTAssertTrue(shows(el("screen.history")))
+    XCTAssertTrue(app.tabBars.buttons["History"].isSelected)
+    let firstCard = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workout-'")).firstMatch
+    XCTAssertTrue(shows(firstCard)); firstCard.tap()
+    XCTAssertTrue(shows(el("delete-workout")))
+    tab("Plan"); XCTAssertTrue(shows(el("screen.plan"))); XCTAssertTrue(app.tabBars.buttons["Plan"].isSelected)
+    tab("History")
+    XCTAssertTrue(shows(el("delete-workout")), "History comes back on the workout it showed")
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(shows(el("screen.history")))
+    for _ in 0..<12 { app.swipeUp(velocity: .fast) }
+    let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workout-'")).allElementsBoundByIndex.filter { $0.isHittable }
+    let last = cards.max { $0.frame.minY < $1.frame.minY }!
+    XCTAssertLessThanOrEqual(last.frame.maxY, app.tabBars.firstMatch.frame.minY + 1, "the last row clears the bar")
+    let name = last.label.components(separatedBy: ",").first ?? ""
+    last.tap()
+    XCTAssertTrue(shows(el("delete-workout")))
+    XCTAssertTrue(app.navigationBars.firstMatch.identifier.isEmpty || name.contains(app.navigationBars.firstMatch.identifier) || app.navigationBars.firstMatch.identifier.contains(name), "\(name) vs \(app.navigationBars.firstMatch.identifier)")
+    app.navigationBars.buttons.firstMatch.tap()
+    tab("Workout"); XCTAssertTrue(shows(el("screen.home")))
+    el("menu-settings").tap(); XCTAssertTrue(shows(el("settings-done")))
+    let bar = app.tabBars.firstMatch.frame
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bar.midX * 0.33, dy: bar.midY)).tap()   // where History is
+    XCTAssertTrue(el("settings-done").exists, "the sheet stays: the bar behind it takes no tap")
+    el("settings-done").tap()
+    XCTAssertTrue(shows(el("screen.home"))); XCTAssertTrue(app.tabBars.buttons["Workout"].isSelected)
+    tab("Plan")
+    let open = el("open-exercises")
+    for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+    open.tap(); search("row"); XCTAssertTrue(app.keyboards.firstMatch.exists)
+    app.buttons["Close"].firstMatch.tap()   // the search field's own close (iOS 26+)
+    XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 1))
+    app.navigationBars.buttons.firstMatch.tap()
+    tab("Workout"); el("start-today").tap(); XCTAssertTrue(shows(el("screen.workout")))
+    el("hide-workout").tap(); XCTAssertTrue(shows(el("resume")))
+    tab("History"); tab("Workout")
+    el("resume").tap(); XCTAssertTrue(shows(el("screen.workout")))
+    el("tick-0-0").tap()
+    save("Discard unfinished and save")
+    XCTAssertTrue(shows(el("summary-done"), 5)); el("summary-done").tap()
+    XCTAssertTrue(shows(el("screen.home")))
+  }
+
+  /// A timed per-side exercise imported with 51 sets (the editor stops new counts at 20): a workout holds at most 100
+  /// rows, so 50 left/right pairs. Home, the expanded prescription and the started workout all say 50, the rows are
+  /// 50 L and 50 R in L, R order, and the stored routine still says 51.
+  func testATimedPerSideCountPastTheRowLimitAgreesFromHomeToTheWorkout() throws {
+    continueAfterFailure = true   // every count is recorded, not only the first that differs
+    let dir = launchWithPullToday()
+    app.terminate()
+    let url = URL(fileURLWithPath: dir).appendingPathComponent("state.json")
+    var doc = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+    var routines = doc["routines"] as! [[String: Any]]
+    routines[0]["ex"] = [["id": "0715", "mode": "time", "side": true, "sets": 51, "sec": 30]]
+    doc["routines"] = routines
+    try JSONSerialization.data(withJSONObject: doc).write(to: url)
+    app.launch()
+    XCTAssertTrue(shows(el("today-summary")))
+    let summary = el("today-summary").label
+    shot("51 timed per-side · Home")
+    el("show-all").tap()
+    let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'next-'")).firstMatch
+    XCTAssertTrue(shows(row))
+    let line = row.label
+    shot("51 timed per-side · expanded")
+    // The editor: the count a workout starts with, and a word that the saved one is more; nothing saved.
+    tab("Plan")
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'routine-'")).firstMatch.tap()
+    XCTAssertTrue(shows(el("routine-sets-0")))
+    let editorCount = el("routine-sets-0-plus").value as? String ?? ""   // the − and + carry the count as their value
+    XCTAssertEqual(editorCount, "50 sets")
+    XCTAssertTrue(el("routine-sets-note-0").exists, "the editor says the saved count is more than a workout holds")
+    shot("51 timed per-side · routine editor")
+    app.navigationBars.buttons.firstMatch.tap()
+    tab("Workout")
+    XCTAssertTrue(shows(el("start-today")))
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("screen.workout")))
+    shot("51 timed per-side · workout")
+    var sides: [String] = []
+    var stored: Any?
+    for _ in 0..<20 {
+      let now = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+      let entries = (now["active"] as? [String: Any])?["entries"] as? [[String: Any]] ?? []
+      sides = (entries.first?["sets"] as? [[String: Any]] ?? []).compactMap { $0["side"] as? String }
+      stored = ((now["routines"] as? [[String: Any]])?.first?["ex"] as? [[String: Any]])?.first?["sets"]
+      if !sides.isEmpty { break }
+      Thread.sleep(forTimeInterval: 0.3)
+    }
+    let left = sides.filter { $0 == "L" }.count, right = sides.filter { $0 == "R" }.count
+    let observed = "Home: \(summary) | expanded: \(line) | editor: \(editorCount) | rows: \(sides.count) (L \(left), R \(right)) | stored sets: \(stored ?? "nil")"
+    let a = XCTAttachment(string: observed); a.name = "observed counts"; a.lifetime = .keepAlways; add(a)
+    XCTAssertTrue(summary.hasSuffix("50 sets"), observed)
+    XCTAssertTrue(line.contains("50 ×"), observed)
+    XCTAssertEqual(left, 50, observed); XCTAssertEqual(right, 50, observed)
+    XCTAssertEqual(sides, Array(repeating: ["L", "R"], count: 50).flatMap { $0 }, "L, R pairs in order")
+    XCTAssertEqual(stored as? Int, 51, "previewing, the editor and starting leave the stored routine as it was")
+  }
+
+  // MARK: 009 — the running workout from every tab, per-side sets typed per side, Finish
+
+  private func stateDoc(_ dir: String) -> [String: Any] {
+    let url = URL(fileURLWithPath: dir).appendingPathComponent("state.json")
+    return (try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [String: Any] ?? [:]
+  }
+  private func waitForDisk(_ dir: String, _ ok: ([String: Any]) -> Bool) -> [String: Any] {
+    for _ in 0..<20 { let d = stateDoc(dir); if ok(d) { return d }; Thread.sleep(forTimeInterval: 0.3) }
+    return stateDoc(dir)
+  }
+  /// Seconds the bar says the workout has run ("Pull Day, 1:05"), or -1.
+  private func barSeconds() -> Int {
+    guard let t = el("resume").label.split(separator: ",").last?.trimmingCharacters(in: .whitespaces) else { return -1 }
+    let p = t.split(separator: ":").compactMap { Int($0) }
+    return p.count >= 2 ? p.reduce(0) { $0 * 60 + $1 } : -1
+  }
+
+  /// Finish: one solid green shape (shots in light and dark; the pressed look is read from a screen recording of the
+  /// held press). Finish → Cancel keeps the workout and what was typed; Finish → save keeps exactly one, and no bar.
+  func testFinishIsOneShapeAndCancelKeepsTheWorkout() {
+    let dir = launchWithPullToday()
+    let saved = (stateDoc(dir)["workouts"] as? [Any])?.count ?? 0
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("finish")))
+    cell("w-0-0", "42")
+    el("keyboard-done").tap()
+    for (name, look) in [("light", XCUIDevice.Appearance.light), ("dark", .dark)] {
+      XCUIDevice.shared.appearance = look
+      Thread.sleep(forTimeInterval: 1)
+      shot("finish · \(name)")
+    }
+    XCUIDevice.shared.appearance = .light
+    Thread.sleep(forTimeInterval: 1)
+    el("finish").press(forDuration: 2.5)   // held: the recording's pressed frame; let go: the question
+    XCTAssertTrue(shows(app.alerts.firstMatch))
+    app.alerts.firstMatch.buttons["Cancel"].tap()
+    XCTAssertTrue(shows(el("screen.workout")))
+    XCTAssertEqual(app.textFields["w-0-0"].value as? String, "42", "cancel keeps the workout and its numbers")
+    XCTAssertNotNil(stateDoc(dir)["active"] as? [String: Any])
+    save()
+    XCTAssertTrue(shows(el("summary-done"), 5))
+    el("summary-done").tap()
+    XCTAssertTrue(shows(el("screen.home")))
+    let after = waitForDisk(dir) { ($0["workouts"] as? [Any])?.count == saved + 1 }
+    XCTAssertEqual((after["workouts"] as? [Any])?.count, saved + 1, "exactly one saved")
+    XCTAssertTrue(after["active"] is NSNull || after["active"] == nil)
+    XCTAssertFalse(el("resume").exists, "no running-workout bar after the save")
+  }
+
+  /// Hidden, the running workout is a bar above the tab bar on every tab and on a pushed screen; a tap opens the same
+  /// workout and hiding it again goes back to where it was. Home has no second Resume. The clock is the session's own
+  /// start: it survives the background and a relaunch, and neither makes a second session.
+  func testARunningWorkoutIsABarAboveTheTabsEverywhere() {
+    let dir = launchWithPullToday()
+    let saved = (stateDoc(dir)["workouts"] as? [Any])?.count ?? 0
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("screen.workout")))
+    let name = el("workout-name").label
+    let first = waitForDisk(dir) { $0["active"] is [String: Any] }["active"] as? [String: Any]
+    let id = first?["id"] as? String, start = first?["start"] as? Double
+    XCTAssertFalse(el("resume").exists && el("resume").isHittable, "no bar over the open workout")
+    el("hide-workout").tap()
+    XCTAssertTrue(shows(el("resume")))
+    XCTAssertTrue(el("resume").label.hasPrefix(name), el("resume").label)
+    XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "resume").count, 1, "one Resume on Home")
+    XCTAssertFalse(el("start-today").exists, "nothing on Home starts a second session")
+    tab("History")
+    XCTAssertTrue(shows(el("resume")) && el("resume").isHittable)
+    shot("bar · History")
+    // Scrolled to the end, the list's last row clears the bar.
+    var bottom = CGFloat.infinity
+    for _ in 0..<25 {
+      app.swipeUp(velocity: .fast)
+      let y = app.cells.allElementsBoundByIndex.last?.frame.maxY ?? 0
+      if abs(y - bottom) < 1 { break }
+      bottom = y
+    }
+    XCTAssertLessThanOrEqual(app.cells.allElementsBoundByIndex.last?.frame.maxY ?? .infinity, el("resume").frame.minY + 1, "the last row is above the bar")
+    shot("bar · History, the end of the list")
+    tab("Plan")
+    let routine = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'routine-'")).firstMatch
+    XCTAssertTrue(shows(routine)); routine.tap()
+    XCTAssertTrue(shows(el("routine-ex-0")))
+    XCTAssertTrue(el("resume").isHittable, "on a pushed screen too")
+    shot("bar · Plan, a routine")
+    el("resume").tap()
+    XCTAssertTrue(shows(el("screen.workout")))
+    XCTAssertEqual(el("workout-name").label, name, "the same workout")
+    el("hide-workout").tap()
+    XCTAssertTrue(shows(el("routine-ex-0")), "back on the same tab and screen")
+    // A sheet keeps its taps: the bar is under it.
+    tab("Workout")
+    el("menu-settings").tap()
+    XCTAssertTrue(shows(app.navigationBars["Settings"]))
+    XCTAssertFalse(el("resume").isHittable, "the sheet covers the bar")
+    app.swipeDown(velocity: .fast)
+    XCTAssertTrue(shows(el("resume")))
+    // Background and back: the same clock.
+    let ran = barSeconds()
+    XCUIDevice.shared.press(.home)
+    Thread.sleep(forTimeInterval: 3)
+    app.activate()
+    XCTAssertTrue(shows(el("resume")))
+    XCTAssertGreaterThanOrEqual(barSeconds(), ran + 2, "the clock ran on while away")
+    // Relaunch: the workout opens again, the same one, from the same start.
+    app.terminate(); app.launch()
+    XCTAssertTrue(shows(el("screen.workout"), 5))
+    el("hide-workout").tap()
+    XCTAssertTrue(shows(el("resume")))
+    let now = Date().timeIntervalSince1970
+    if let start { XCTAssertEqual(Double(barSeconds()), now - start / 1000, accuracy: 3, "elapsed from the saved start") }
+    let doc = stateDoc(dir), active = doc["active"] as? [String: Any]
+    XCTAssertEqual(active?["id"] as? String, id); XCTAssertEqual(active?["start"] as? Double, start)
+    XCTAssertEqual((doc["workouts"] as? [Any])?.count, saved, "no second session, nothing saved yet")
+    // Finish from the bar: then no bar.
+    el("resume").tap()
+    save()
+    XCTAssertTrue(shows(el("summary-done"), 5)); el("summary-done").tap()
+    XCTAssertTrue(shows(el("screen.home")))
+    XCTAssertFalse(el("resume").exists)
+  }
+
+  /// A per-side strength set: one numbered set with an L line and an R line, each with its own Previous, weight, reps
+  /// and tick. The right typed first keeps its numbers; a ticked side is corrected without unticking. It all survives
+  /// hiding, the background and a relaunch, reads back in History, and is Previous beside the right side next time,
+  /// typed there with a Hungarian decimal comma.
+  func testAPerSideSetIsTypedOnEachSide() throws {
+    let dir = launchWithPullToday()
+    app.terminate()
+    let url = URL(fileURLWithPath: dir).appendingPathComponent("state.json")
+    var doc = stateDoc(dir)
+    var routines = doc["routines"] as! [[String: Any]]
+    routines[0]["ex"] = [["id": "0025", "mode": "reps", "side": true, "sets": 1, "reps": 8, "weight": 15, "warmupSets": 1]]
+    doc["routines"] = routines
+    try JSONSerialization.data(withJSONObject: doc).write(to: url)
+    app.launch()
+    XCTAssertTrue(shows(el("start-today")))
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("w-0-1-R")))
+    XCTAssertEqual(el("set-0-0").label.hasPrefix("Warm-up"), true, "the warm-up keeps its W")
+    XCTAssertFalse(app.textFields["w-0-1"].exists, "no single line for a per-side set")
+    cell("w-0-1-R", "17.5"); cell("r-0-1-R", "6")
+    cell("w-0-1-L", "20"); cell("r-0-1-L", "8")
+    el("keyboard-done").tap()
+    func reads(_ side: String) -> String { "\(app.textFields["w-0-1-\(side)"].value as? String ?? "") × \(app.textFields["r-0-1-\(side)"].value as? String ?? "")" }
+    XCTAssertEqual(reads("R"), "17.5 × 6"); XCTAssertEqual(reads("L"), "20 × 8")
+    el("tick-0-1-R").tap()
+    XCTAssertEqual(el("tick-0-1-R").value as? String, "Done"); XCTAssertEqual(el("tick-0-1-L").value as? String, "Not done")
+    el("tick-0-1-L").tap()
+    XCTAssertEqual(el("tick-0-1-L").value as? String, "Done")
+    cell("r-0-1-R", "7"); el("keyboard-done").tap()
+    XCTAssertEqual(reads("R"), "17.5 × 7"); XCTAssertEqual(reads("L"), "20 × 8")
+    XCTAssertEqual(el("tick-0-1-R").value as? String, "Done", "a correction keeps the tick")
+    shot("per-side · typed and ticked")
+    // Hide, another tab, back through the bar; the background; a relaunch.
+    el("hide-workout").tap(); tab("History")
+    XCTAssertTrue(shows(el("resume"))); el("resume").tap()
+    XCTAssertTrue(shows(el("w-0-1-R")))
+    XCUIDevice.shared.press(.home); app.activate()
+    app.terminate(); app.launch()
+    XCTAssertTrue(shows(el("w-0-1-R"), 5))
+    XCTAssertEqual(reads("R"), "17.5 × 7"); XCTAssertEqual(reads("L"), "20 × 8")
+    XCTAssertEqual(el("tick-0-1-R").value as? String, "Done")
+    save()
+    XCTAssertTrue(shows(el("summary-done"), 5)); el("summary-done").tap()
+    XCTAssertTrue(el("summary-done").waitForNonExistence(timeout: 5))   // a tab tapped while it slides away is lost
+    let saved = waitForDisk(dir) { ($0["workouts"] as? [[String: Any]])?.contains { ($0["routineId"] as? String) == (routines[0]["id"] as? String) } == true }
+    let w = (saved["workouts"] as? [[String: Any]])?.last { ($0["routineId"] as? String) == (routines[0]["id"] as? String) }
+    let sides = (((w?["entries"] as? [[String: Any]])?.first?["sets"] as? [[String: Any]])?.last?["sides"]) as? [String: [String: Any]]
+    XCTAssertEqual(sides?["L"]?["w"] as? Double, 20); XCTAssertEqual(sides?["L"]?["r"] as? Double, 8)
+    XCTAssertEqual(sides?["R"]?["w"] as? Double, 17.5); XCTAssertEqual(sides?["R"]?["r"] as? Double, 7)
+    tab("History")
+    let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workout-'")).firstMatch
+    XCTAssertTrue(shows(card)); card.tap()
+    let line = app.staticTexts.containing(NSPredicate(format: "label CONTAINS '17.5 kg × 7'")).firstMatch
+    XCTAssertTrue(shows(line), "History has the right side's numbers")
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '20 kg × 8'")).firstMatch.exists)
+    shot("per-side · History")
+    // Next session, Hungarian: Previous beside each side, and a decimal comma typed on the right.
+    app.terminate()
+    app.launchArguments = ["-AppleLocale", "hu_HU", "-AppleLanguages", "(en)"]
+    app.launch()
+    XCTAssertTrue(shows(el("start-today"))); el("start-today").tap()
+    XCTAssertTrue(shows(el("prev-0-1-R")))
+    XCTAssertEqual(el("prev-0-1-L").label, "20 kg × 8")
+    XCTAssertEqual(el("prev-0-1-R").label, "17,5 kg × 7")
+    cell("w-0-1-R", "17,5")
+    let kb = app.keyboards.firstMatch
+    XCTAssertTrue(shows(kb))
+    XCTAssertLessThanOrEqual(app.textFields["w-0-1-R"].frame.maxY, kb.frame.minY, "the field is above the keyboard")
+    XCTAssertLessThanOrEqual(el("prev-0-1-R").frame.maxY, kb.frame.minY, "and so is its Previous")
+    shot("per-side · hu, keyboard")
+    el("keyboard-done").tap()
+    XCTAssertEqual(app.textFields["w-0-1-R"].value as? String, "17,5")
+    shot("per-side · next session, hu")
+  }
+
+  // MARK: the visual pass (screenshots only; run with -only-testing, not part of the review's pass/fail claims)
+
+  /// Every main screen and sheet in light and dark at the standard text size, attached as screenshots
+  /// named "<mode> <size> · <screen>". Steps that cannot be reached are named in a "skipped" attachment, not failed.
+  func testVisualTour() {
+    continueAfterFailure = true
+    addTeardownBlock { XCUIDevice.shared.appearance = .light }
+    var skipped: [String] = []
+    for (mode, modeName) in [(XCUIDevice.Appearance.light, "light"), (.dark, "dark")] {
+      // The standard size only: the largest sizes are checked on request before a release.
+      for (size, sizeName) in [("UICTContentSizeCategoryL", "std")] {
+        let tag = "\(modeName) \(sizeName)"
+        // TOUR=ax5 (TEST_RUNNER_TOUR from xcodebuild) runs only the combinations whose tag contains it.
+        if let only = ProcessInfo.processInfo.environment["TOUR"], !only.isEmpty, !tag.contains(only) { continue }
+        XCUIDevice.shared.appearance = mode
+        func snap(_ n: String) { shot("\(tag) · \(n)") }
+        func go(_ e: XCUIElement, _ n: String) -> Bool {
+          for _ in 0..<8 where !(e.exists && e.isHittable) { app.swipeUp() }
+          guard shows(e, 3), e.isHittable else { skipped.append("\(tag) · \(n)"); return false }
+          e.tap(); return true
+        }
+        // First launch: an empty profile.
+        app.terminate()
+        app.launchEnvironment = ["MYGYM_DATA_DIR": freshDataDir()]
+        app.launchArguments = ["-AppleLocale", "en_US", "-UIPreferredContentSizeCategoryName", size]
+        app.launch()
+        if shows(el("import-backup")) { snap("first launch") } else { skipped.append("\(tag) · first launch") }
+        // The demo profile, scheduled today.
+        _ = launchWithPullToday()
+        app.terminate(); app.launchArguments = ["-AppleLocale", "en_US", "-UIPreferredContentSizeCategoryName", size]; app.launch()
+        XCTAssertTrue(shows(el("screen.home")))
+        snap("home")
+        if go(el("show-all"), "home expanded") { snap("home expanded"); el("show-all").tap() }
+        tab("Plan"); snap("plan")
+        if go(el("day-1"), "day editor") { snap("day editor"); if shows(el("day-done")) { el("day-done").tap() } }
+        if go(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'routine-'")).firstMatch, "routine editor") {
+          snap("routine editor")
+          if go(el("routine-ex-0"), "exercise settings") { snap("exercise settings"); app.buttons["Cancel"].firstMatch.tap() }
+          app.navigationBars.buttons.firstMatch.tap()
+        }
+        tab("Workout"); tab("Plan")   // the Plan list from its top again
+        if go(el("open-exercises"), "library") {
+          XCTAssertTrue(shows(el("screen.exercises"))); snap("library")
+          if go(el("bodypart-filter"), "filter menu") { snap("filter menu"); app.buttons.matching(NSPredicate(format: "label == 'Chest'")).firstMatch.tap(); snap("filtered") ; el("bodypart-filter").tap(); app.buttons.matching(NSPredicate(format: "label == 'Any Body Part'")).firstMatch.tap() }
+          search("bench"); snap("search, keyboard")
+          app.searchFields.firstMatch.buttons.firstMatch.tap(); app.searchFields.firstMatch.typeText("zzqx"); snap("no matches")
+          app.buttons["Close"].firstMatch.tap()
+          if go(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'exercise-'")).firstMatch, "exercise detail") {
+            Thread.sleep(forTimeInterval: 1); snap("exercise detail"); app.swipeUp(); snap("exercise detail, chart")
+            app.navigationBars.buttons.firstMatch.tap()
+          }
+        }
+        tab("History"); XCTAssertTrue(shows(el("screen.history"))); snap("history")
+        for _ in 0..<6 { app.swipeUp() }
+        snap("history end")
+        for _ in 0..<6 { app.swipeDown() }
+        if go(el("open-calendar"), "calendar") {
+          snap("calendar")
+          if go(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'day-' AND isEnabled == true")).firstMatch, "calendar day") {
+            snap("calendar day"); app.navigationBars.buttons.firstMatch.tap()
+          }
+          if el("calendar-close").exists { el("calendar-close").tap() }
+        }
+        if go(el("open-progress"), "progress") {
+          Thread.sleep(forTimeInterval: 1); snap("progress"); app.swipeUp(); snap("progress, more")
+          // A logged exercise's page, with its chart.
+          if go(app.buttons.matching(NSPredicate(format: "label CONTAINS 'est. 1RM'")).firstMatch, "logged exercise") {
+            Thread.sleep(forTimeInterval: 1); snap("logged exercise"); app.swipeUp(); snap("logged exercise, more"); app.navigationBars.buttons.firstMatch.tap()
+          }
+          app.navigationBars.buttons.firstMatch.tap()
+        }
+        if go(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workout-'")).firstMatch, "workout detail") {
+          snap("workout detail"); app.navigationBars.buttons.firstMatch.tap()
+        }
+        tab("Workout")
+        if go(el("menu-settings"), "settings") { snap("settings"); app.swipeUp(); snap("settings, more"); if el("settings-done").exists { el("settings-done").tap() } }
+        if go(el("start-today"), "workout") {
+          XCTAssertTrue(shows(el("screen.workout"))); snap("workout")
+          let w = app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH 'w-'")).firstMatch
+          if go(w, "workout keyboard") { snap("workout, keyboard"); if el("keyboard-done").exists { el("keyboard-done").tap() } }
+          if el("tick-0-0").exists { el("tick-0-0").tap(); snap("workout, rest panel") }
+          XCUIDevice.shared.press(.home); app.activate(); snap("workout, after background")
+          if go(el("finish"), "finish dialog") {
+            snap("finish dialog")
+            app.alerts.firstMatch.buttons["Discard unfinished and save"].tap()
+            if shows(el("summary-done"), 5) { Thread.sleep(forTimeInterval: 1); snap("summary") ; el("summary-done").tap() }
+          }
+        }
+      }
+    }
+    let a = XCTAttachment(string: skipped.joined(separator: "\n")); a.name = "skipped"; a.lifetime = .keepAlways; add(a)
+  }
+
+  // MARK: 013 — the round on Plan and Home, a coach's queue, the set number's actions
+
+  /// The demo's Pull, Push and Leg days, nothing on today's weekday (tomorrow holds Push), dayPlan empty, plus `edit`.
+  @discardableResult
+  private func launchWithThreeRoutines(_ edit: (inout [String: Any], [String]) -> Void = { _, _ in }) -> (dir: String, ids: [String]) {
+    let dir = freshDataDir()
+    app.terminate()
+    app.launchEnvironment = ["MYGYM_DATA_DIR": dir, "MYGYM_SEED": "demo"]
+    app.launch()
+    XCTAssertTrue(shows(el("screen.home")))
+    app.terminate()
+    let url = URL(fileURLWithPath: dir).appendingPathComponent("state.json")
+    var doc = stateDoc(dir)
+    let all = doc["routines"] as! [[String: Any]]
+    let pick = ["Pull Day", "Push Day", "Leg Day"].map { n in all.first { ($0["name"] as? String) == n }! }
+    let ids = pick.map { $0["id"] as! String }
+    doc["routines"] = pick
+    doc["week"] = [String(Calendar.current.component(.weekday, from: Date()) % 7): [ids[1]]]
+    doc["dayPlan"] = [String: Any]()
+    edit(&doc, ids)
+    try! JSONSerialization.data(withJSONObject: doc).write(to: url)
+    app.launch()
+    XCTAssertTrue(shows(el("screen.home")))
+    return (dir, ids)
+  }
+  private func iso(_ d: Date) -> String {
+    let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+    return f.string(from: d)
+  }
+  private func finishFromSummary() {
+    XCTAssertTrue(shows(el("summary-done"), 5)); el("summary-done").tap()
+    XCTAssertTrue(el("summary-done").waitForNonExistence(timeout: 5))
+  }
+  private func loopRow(_ k: Int) -> String { el("loop-\(k)").label }
+
+  /// A round of Pull, Push, Leg on Plan and Home: progress, an out-of-order start, reorder and relaunch, the
+  /// boundary (waiting, then its first day), a rest day, leaving asks first, and the last routine taken out.
+  func testARoundOnPlanAndHomeAcrossItsBoundary() throws {
+    let (dir, ids) = launchWithThreeRoutines()
+    let before = (stateDoc(dir)["workouts"] as? [Any])?.count ?? 0
+    tab("Plan")
+    app.segmentedControls["plan-mode"].buttons["Cyclic"].tap()
+    XCTAssertTrue(shows(el("loop-empty")))
+    for n in ["Pull Day", "Push Day", "Leg Day"] { el("loop-add").tap(); app.buttons[n].tap() }
+    XCTAssertTrue(shows(el("this-round")))
+    XCTAssertTrue(el("this-round").label.contains("0 of 3 done") && el("this-round").label.contains("Pull Day"), el("this-round").label)
+    tab("Workout")
+    XCTAssertEqual(el("today-when").label, "Up next in your cycle · today")
+    XCTAssertEqual(el("round-count").label, "0 of 3 done this round")
+    XCTAssertEqual(el("round-status").label, "Next: Pull Day, today")
+    // Leg Day on purpose, out of order.
+    el("round-chip-2").tap(); el("confirm-start").tap()
+    XCTAssertTrue(shows(el("workout-name"), 5)); XCTAssertTrue(el("workout-name").label == "Leg Day", el("workout-name").label)
+    XCTAssertTrue(el("confirm-start").waitForNonExistence(timeout: 3))
+    save(); finishFromSummary()
+    XCTAssertEqual(el("round-count").label, "1 of 3 done this round")
+    XCTAssertFalse(el("round-chip-2").isEnabled, "a done session is inert")
+    XCTAssertTrue(app.staticTexts["Pull Day"].exists, "Pull is still next")
+    tab("Plan")
+    XCTAssertTrue(shows(el("this-round")))
+    XCTAssertTrue(el("this-round").label.contains("1 of 3 done"), el("this-round").label)
+    XCTAssertTrue(loopRow(2).contains("Leg Day") && loopRow(2).contains("Done"), loopRow(2))
+    shot("Plan mid-round")
+    // Leg dragged to the top; relaunched: still done, Pull still next.
+    el("loop-edit").tap()
+    let handle = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder' AND label CONTAINS 'Leg Day'")).firstMatch
+    XCTAssertTrue(shows(handle))
+    handle.press(forDuration: 0.6, thenDragTo: app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder' AND label CONTAINS 'Pull Day'")).firstMatch)
+    el("loop-edit").tap()
+    XCTAssertTrue(loopRow(0).contains("Leg Day") && loopRow(0).contains("Done"), loopRow(0))
+    app.terminate(); app.launch(); tab("Plan")
+    XCTAssertTrue(shows(el("loop-0")))
+    XCTAssertTrue(loopRow(0).contains("Leg Day") && loopRow(0).contains("Done") && loopRow(1).contains("Up next"), "\(loopRow(0)) / \(loopRow(1))")
+    XCTAssertEqual(((stateDoc(dir)["rotation"] as? [String: Any])?["sequence"] as? [String]), [ids[2], ids[0], ids[1]])
+    // Pull, then Push: the last of the round. Home waits for tomorrow, and says so.
+    tab("Workout")
+    for _ in 0..<2 { el("start-today").tap(); XCTAssertTrue(shows(el("workout-name"), 5)); save(); finishFromSummary() }
+    XCTAssertEqual((stateDoc(dir)["workouts"] as? [Any])?.count, before + 3)
+    XCTAssertTrue(shows(el("today-when")))
+    XCTAssertTrue(el("today-when").label.hasPrefix("Round done · next round starts"), el("today-when").label)
+    XCTAssertEqual(el("start-today").label, "Start early")
+    XCTAssertTrue(el("round-status").label.hasPrefix("Next round starts"), el("round-status").label)
+    shot("Home at the round boundary")
+    // Its first day (today's workouts moved back a day, the round starting today): today's again.
+    app.terminate()
+    let url = URL(fileURLWithPath: dir).appendingPathComponent("state.json")
+    var doc = stateDoc(dir)
+    let today = iso(Date()), yesterday = iso(Date().addingTimeInterval(-86_400))
+    doc["workouts"] = (doc["workouts"] as! [[String: Any]]).map { w in var w = w; if (w["d"] as? String) == today { w["d"] = yesterday }; return w }
+    var q = doc["queue"] as! [String: Any]; q["startsOn"] = today; doc["queue"] = q
+    try JSONSerialization.data(withJSONObject: doc).write(to: url)
+    app.launch()
+    XCTAssertTrue(shows(el("today-when")))
+    XCTAssertEqual(el("today-when").label, "Up next in your cycle · today")
+    XCTAssertEqual(el("round-count").label, "0 of 3 done this round")
+    XCTAssertTrue(app.staticTexts["Leg Day"].exists, "the new round starts with the first in the loop")
+    shot("Home on the round's first day")
+    // A rest day today stays one.
+    app.terminate()
+    doc = stateDoc(dir); doc["dayPlan"] = [today: "rest"]
+    try JSONSerialization.data(withJSONObject: doc).write(to: url)
+    app.launch()
+    XCTAssertTrue(shows(el("quick-start")))
+    XCTAssertFalse(el("start-today").exists, "nothing to start on a rest day")
+    // Leaving the running loop asks first; Cancel keeps it.
+    tab("Plan")
+    app.segmentedControls["plan-mode"].buttons["Weekly"].tap()
+    XCTAssertTrue(shows(app.alerts["Back to a fixed week?"]))
+    app.alerts.firstMatch.buttons["Cancel"].tap()
+    XCTAssertNotNil(stateDoc(dir)["queue"] as? [String: Any], "the pass is kept")
+    // Every routine taken out: Cyclic stays, with an empty loop; the weekdays are as they were.
+    el("loop-edit").tap()
+    for _ in 0..<3 {
+      let minus = app.images.matching(identifier: "minus.circle.fill").firstMatch   // the List's own edit-mode minus
+      XCTAssertTrue(shows(minus)); minus.tap()
+      let confirm = app.buttons.matching(NSPredicate(format: "label == 'Delete'")).firstMatch
+      XCTAssertTrue(shows(confirm)); confirm.tap()
+    }
+    XCTAssertTrue(shows(el("loop-empty")))
+    XCTAssertTrue(app.segmentedControls["plan-mode"].buttons["Cyclic"].isSelected)
+    let saved = waitForDisk(dir) { ($0["queue"] == nil || $0["queue"] is NSNull) }
+    XCTAssertEqual((saved["rotation"] as? [String: Any])?["sequence"] as? [String], [])
+    XCTAssertEqual(saved["scheduleMode"] as? String, "rotation")
+    let tomorrow = Calendar.current.component(.weekday, from: Date()) % 7
+    XCTAssertEqual((saved["week"] as? [String: [String]])?[String(tomorrow)], [ids[1]], "weekdays kept")
+    app.terminate(); app.launch(); tab("Plan")
+    XCTAssertTrue(shows(el("loop-empty")), "still empty Cyclic after a relaunch")
+  }
+
+  /// A coach's C/B queue over a saved A/B loop: Plan shows C/B as it runs, read-only; adopting asks, Cancel keeps the
+  /// queue, its pin and the saved loop; then an unreadable queue offers only to be discarded.
+  func testACoachsQueueIsShownReadOnlyUntilAdopted() throws {
+    let today = Date()
+    let (dir, ids) = launchWithThreeRoutines { doc, ids in
+      doc["rotation"] = ["id": "mine", "sequence": [ids[0], ids[1]], "label": ""]
+      doc["queue"] = ["ids": [ids[2], ids[1]], "since": (today.timeIntervalSince1970 - 3_600) * 1000, "startsOn": self.iso(today), "label": "Coach W1", "rotationId": "coach"]
+      doc["dayPlan"] = [self.iso(today.addingTimeInterval(2 * 86_400)): ids[1]]
+      doc["scheduleMode"] = "rotation"
+    }
+    let before = stateDoc(dir)
+    tab("Plan")
+    XCTAssertTrue(shows(el("plan-mode-locked")))
+    XCTAssertFalse(el("plan-mode").exists, "no switch for a coach's queue")
+    XCTAssertTrue(el("external-tag").exists)
+    XCTAssertTrue(loopRow(0).contains("Leg Day") && loopRow(0).contains("Up next"), loopRow(0))
+    XCTAssertTrue(loopRow(1).contains("Push Day") && !loopRow(1).contains("Later"), "pinned to its day: \(loopRow(1))")
+    XCTAssertFalse(el("loop-edit").exists || el("loop-add").exists, "read-only")
+    shot("Plan, a coach's queue")
+    el("adopt").tap()
+    let alert = app.alerts["Use this rotation?"]
+    XCTAssertTrue(shows(alert))
+    XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Your own loop gets replaced.'")).firstMatch.exists)
+    alert.buttons["Cancel"].tap()
+    let kept = stateDoc(dir)
+    XCTAssertEqual(kept["queue"] as? NSDictionary, before["queue"] as? NSDictionary)
+    XCTAssertEqual(kept["rotation"] as? NSDictionary, before["rotation"] as? NSDictionary)
+    XCTAssertEqual(kept["dayPlan"] as? NSDictionary, before["dayPlan"] as? NSDictionary)
+    el("adopt").tap(); app.alerts.firstMatch.buttons.matching(NSPredicate(format: "label == 'Use this rotation'")).firstMatch.tap()
+    let adopted = waitForDisk(dir) { (($0["queue"] as? [String: Any])?["rotationId"] as? String) == "mine" }
+    XCTAssertEqual((adopted["queue"] as? [String: Any])?["rotationId"] as? String, "mine")
+    XCTAssertEqual((adopted["rotation"] as? [String: Any])?["sequence"] as? [String], [ids[2], ids[1]])
+    XCTAssertEqual(adopted["dayPlan"] as? NSDictionary, before["dayPlan"] as? NSDictionary, "the pin kept")
+    XCTAssertTrue(shows(el("loop-edit")) && shows(el("plan-mode")))
+    // Unreadable: only Discard.
+    app.terminate()
+    var doc = stateDoc(dir); doc["queue"] = ["ids": "C,B"]
+    try JSONSerialization.data(withJSONObject: doc).write(to: URL(fileURLWithPath: dir).appendingPathComponent("state.json"))
+    app.launch(); tab("Plan")
+    XCTAssertTrue(shows(el("discard-queue")))
+    el("discard-queue").tap()
+    let gone = waitForDisk(dir) { $0["queue"] == nil || $0["queue"] is NSNull }
+    XCTAssertTrue(gone["queue"] == nil || gone["queue"] is NSNull)
+    XCTAssertEqual(gone["scheduleMode"] as? String, "week")
+  }
+
+  /// The number's menu on a working reps set: Make warm-up (W1, 1, 2, 3, the same rows) and back; Add drop twice
+  /// appends two stages, kept across hide/resume and a relaunch, and saved. A timed set offers no menu.
+  func testTheSetNumberOffersWhatTheSetCanDo() {
+    let dir = launchWithPullToday()
+    let before = (stateDoc(dir)["workouts"] as? [Any])?.count ?? 0
+    el("start-today").tap()
+    let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tick-0-'"))
+    XCTAssertTrue(shows(rows.firstMatch))
+    let n = rows.count
+    cell("r-0-0", "9")
+    let badge = el("set-kind-0-0")
+    XCTAssertGreaterThanOrEqual(badge.frame.width, 44); XCTAssertGreaterThanOrEqual(badge.frame.height, 44)
+    XCTAssertEqual(badge.label, "Set 1")
+    badge.tap()
+    XCTAssertTrue(shows(app.buttons["Make warm-up"]) && app.buttons["Add drop"].exists)
+    XCTAssertFalse(app.buttons["Count as working set"].exists)
+    XCTAssertNotEqual(el("tick-0-0").value as? String, "Done", "the tap did not tick")
+    shot("Set number menu")
+    app.buttons["Make warm-up"].tap()
+    XCTAssertEqual(el("set-kind-0-0").label, "Warm-up 1")
+    XCTAssertEqual(rows.count, n, "the same number of rows")
+    XCTAssertEqual(el("r-0-0").value as? String, "9", "the reps typed stay")
+    el("set-kind-0-0").tap()
+    XCTAssertTrue(shows(app.buttons["Count as working set"]) && !app.buttons["Add drop"].exists)
+    app.buttons["Count as working set"].tap()
+    XCTAssertEqual(el("set-kind-0-0").label, "Set 1")
+
+    el("set-kind-0-1").tap(); app.buttons["Add drop"].tap()
+    XCTAssertTrue(shows(el("dw-0-1-0")))
+    el("set-kind-0-1").tap(); app.buttons["Add drop"].tap()
+    XCTAssertTrue(shows(el("dw-0-1-1")), "a second stage")
+    XCTAssertEqual(el("set-kind-0-1").label, "Set 2, drop set")
+    cell("dr-0-1-0", "5")
+    el("hide-workout").tap(); el("resume").tap()
+    XCTAssertTrue(shows(el("dw-0-1-1")))
+    app.terminate(); app.launch()
+    if shows(el("resume"), 3) { el("resume").tap() }
+    XCTAssertTrue(shows(el("dr-0-1-0")), "the drop set after a relaunch")
+    XCTAssertEqual(el("dr-0-1-0").value as? String, "5")
+    save(); finishFromSummary()
+    let saved = waitForDisk(dir) { (($0["workouts"] as? [[String: Any]])?.count ?? 0) == before + 1 }
+    let sets = (((saved["workouts"] as! [[String: Any]]).last!["entries"] as! [[String: Any]])[0]["sets"] as! [[String: Any]])
+    XCTAssertEqual(sets.count, n)
+    XCTAssertEqual(sets[1]["type"] as? String, "dropset")
+    let drops = sets[1]["drops"] as! [[String: Any]]
+    XCTAssertEqual(drops.count, 2)
+    XCTAssertEqual(drops[0]["r"] as? Double, 5)
+    XCTAssertLessThan(drops[1]["w"] as! Double, drops[0]["w"] as! Double, "each stage lighter than the one before")
+  }
+
+  /// Right 17.5 × 6, left 20 × 8; Add drop gives each limb a stage from its own load, typed under that limb; the
+  /// right stage edited alone; saved; that workout in History; Previous per limb in the next session.
+  func testAUnilateralDropIsTypedUnderEachLimb() throws {
+    let dir = launchWithPullToday()
+    app.terminate()
+    let url = URL(fileURLWithPath: dir).appendingPathComponent("state.json")
+    var doc = stateDoc(dir)
+    var routines = doc["routines"] as! [[String: Any]]
+    routines[0]["ex"] = [["id": "0025", "mode": "reps", "side": true, "sets": 2, "reps": 8, "weight": 15]]
+    doc["routines"] = routines
+    try JSONSerialization.data(withJSONObject: doc).write(to: url)
+    app.launch()
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("w-0-0-R")))
+    cell("w-0-0-R", "17.5"); cell("r-0-0-R", "6")
+    cell("w-0-0-L", "20"); cell("r-0-0-L", "8")
+    el("keyboard-done").tap()
+    el("tick-0-0-L").tap()
+    el("set-kind-0-0").tap(); app.buttons["Add drop"].tap()
+    XCTAssertTrue(shows(el("dw-0-0-0-L")) && el("dw-0-0-0-R").exists)
+    XCTAssertLessThan(el("dw-0-0-0-L").frame.minY, el("w-0-0-R").frame.minY, "the left stage under the left limb")
+    XCTAssertGreaterThan(el("dw-0-0-0-R").frame.minY, el("w-0-0-R").frame.minY, "the right stage under the right limb")
+    let lw = Double(el("dw-0-0-0-L").value as? String ?? "") ?? -1, rw = Double(el("dw-0-0-0-R").value as? String ?? "") ?? -1
+    // Each limb from its own load, onto the equipment's grid (both land on 15 here; GymKit checks 30 / 17.5 apart).
+    XCTAssertTrue(lw < 20 && rw < 17.5 && lw > 0 && rw > 0, "each lighter than its own limb: L \(lw), R \(rw)")
+    cell("dw-0-0-0-R", "12.5"); el("keyboard-done").tap()
+    XCTAssertEqual(el("dw-0-0-0-L").value as? String, "\(lw == lw.rounded() ? String(Int(lw)) : String(lw))", "the left stage untouched")
+    XCTAssertEqual(app.textFields["w-0-0-L"].value as? String, "20"); XCTAssertEqual(app.textFields["w-0-0-R"].value as? String, "17.5")
+    XCTAssertEqual(el("tick-0-0-L").value as? String, "Done"); XCTAssertEqual(el("tick-0-0-R").value as? String, "Not done")
+    XCTAssertTrue(el("prev-0-0-L").exists && el("prev-0-0-R").exists, "Previous still beside each limb")
+    shot("Unilateral drop editor")
+    save(); finishFromSummary()
+    let saved = waitForDisk(dir) { ($0["workouts"] as? [[String: Any]])?.contains { ($0["routineId"] as? String) == (routines[0]["id"] as? String) } == true }
+    let w = (saved["workouts"] as! [[String: Any]]).last { ($0["routineId"] as? String) == (routines[0]["id"] as? String) }!
+    let first = ((w["entries"] as! [[String: Any]])[0]["sets"] as! [[String: Any]])[0]["sides"] as! [String: [String: Any]]
+    XCTAssertEqual((first["R"]?["drops"] as? [[String: Any]])?.first?["w"] as? Double, 12.5)
+    XCTAssertEqual(first["L"]?["w"] as? Double, 20); XCTAssertEqual(first["R"]?["r"] as? Double, 6)
+    // That workout in History, by its id.
+    tab("History")
+    let key = (w["id"] as? String) ?? ""
+    let card = key.isEmpty ? app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workout-'")).firstMatch : el("workout-\(key)")
+    XCTAssertTrue(shows(card)); card.tap()
+    XCTAssertTrue(shows(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '12.5'")).firstMatch), "the right stage in History")
+    shot("Unilateral drop in History")
+    // The next session: Previous per limb with its stage.
+    app.terminate(); app.launch()
+    XCTAssertTrue(shows(el("start-today"))); el("start-today").tap()
+    XCTAssertTrue(shows(el("prev-0-0-R")))
+    XCTAssertTrue(el("prev-0-0-L").label.hasPrefix("20 kg × 8 ↘"), el("prev-0-0-L").label)
+    XCTAssertEqual(el("prev-0-0-R").label, "17.5 kg × 6 ↘ 12.5×6")
   }
 }

@@ -8,12 +8,40 @@ public enum Today {
     Rotation.effectiveRoutineIds(S, iso, today: today ?? iso)
   }
 
+  /// Home's Start card: what is scheduled today (`today`), the cycle's next session when that is today's (`cycle`),
+  /// or, before a new round's first day, its first session with that day (`waiting`): to start early if you want,
+  /// which counts for the new round. nil when nothing is next (a rest day, a weekly rest day, an empty loop).
+  public enum CardKind: Sendable, Equatable { case today, cycle, waiting(String) }
+  public struct StartCard: Equatable {
+    public let ids: [JSON], kind: CardKind
+    public init(ids: [JSON], kind: CardKind) { self.ids = ids; self.kind = kind }
+  }
+  public static func startCard(_ S: JSON?, _ today: String) -> StartCard? {
+    let planned = routineIds(S, today)
+    if !planned.isEmpty {
+      let q = Rotation.queueNext(S, today, today)
+      return StartCard(ids: planned, kind: q.map { planned.contains($0) } == true ? .cycle : .today)
+    }
+    guard let up = upNext(S, today), let v = Rotation.queueView(S, today) else { return nil }
+    return StartCard(ids: [up], kind: v.waiting ? .waiting(v.startsOn) : .cycle)
+  }
+
+  /// A cyclic split's next routine, for Home when today holds none: the pass's next session, on its first day if
+  /// that is later (a finished pass starts the next one the day after). nil on a weekly plan, or on a date made a
+  /// rest day (dayPlan).
+  public static func upNext(_ S: JSON?, _ today: String) -> JSON? {
+    guard Rotation.scheduleModeOf(S) == "rotation", S["dayPlan"][today] != .string("rest"), let q = Rotation.queueOf(S) else { return nil }
+    let starts = q["startsOn"]?.string ?? today
+    return Rotation.queueNext(S, today > starts ? today : starts, today)
+  }
+
 
   /// `fmtNum` in English: at most one decimal, no trailing zero (62.5, 60).
   public static func num(_ n: Double, decimals: Int = 1) -> String {
     let p = decimals == 2 ? 100.0 : 10.0
     let v = JS.round(n * p) / p
-    if v == v.rounded() { return String(Int64(v)) }
+    if !v.isFinite { return v.isNaN ? "NaN" : v > 0 ? "∞" : "-∞" }
+    if v == v.rounded(), abs(v) < 1e15 { return String(Int64(v)) }   // past Int64 it would trap
     var s = String(format: "%.\(decimals)f", v)
     while s.hasSuffix("0") { s.removeLast() }
     return s

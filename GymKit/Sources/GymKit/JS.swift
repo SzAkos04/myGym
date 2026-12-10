@@ -52,6 +52,10 @@ public enum JS {
   /// `v == null` (null or undefined).
   public static func isNullish(_ v: JSON?) -> Bool { v == nil || v == .null }
 
+  /// A document number as an Int kept within lo...hi (NaN is lo): Int(x) traps on NaN and past Int's range,
+  /// and a document can hold any number.
+  public static func int(_ x: Double, _ lo: Int, _ hi: Int) -> Int { x.isNaN ? lo : Int(Swift.min(Swift.max(x, Double(lo)), Double(hi))) }
+
   /// `Math.round`: halves go up, towards +∞.
   public static func round(_ x: Double) -> Double {
     if !x.isFinite { return x }
@@ -91,7 +95,7 @@ public enum JS {
     case nil: return "undefined"
     case .null?: return "null"
     case .bool(let b)?: return b ? "true" : "false"
-    case .number(let n)?: return n.isNaN ? "NaN" : n == n.rounded() && abs(n) < 1e21 ? String(Int64(n)) : "\(n)"
+    case .number(let n)?: return n.isNaN ? "NaN" : n == n.rounded() && abs(n) < 9e18 ? String(Int64(n)) : "\(n)"
     case .string(let s)?: return s
     case .array(let a)?: return a.map { $0 == .null ? "" : string($0) }.joined(separator: ",")
     case .object?: return "[object Object]"

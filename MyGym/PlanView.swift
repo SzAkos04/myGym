@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// The Plan tab: what each weekday holds, and the routines.
+/// The Plan tab: how you train (on weekdays, or routines in a loop), what each weekday or the loop holds, and the
+/// routines. The loop shown is the live pass when there is one (its order and states are the truth; Plan.jsx liveQ),
+/// else the saved loop. A coach's pass is read-only here until it is adopted, which asks first.
 struct PlanView: View {
   @Environment(GymStore.self) private var store
   @State private var day: Int?
@@ -8,26 +10,38 @@ struct PlanView: View {
   @State private var deleting: JSON?
   /// A routine just created opens in the editor, wherever the list put it.
   @State private var opened: String?
+  @State private var editingLoop = false
+  @State private var confirmWeek = false
+  @State private var confirmAdopt = false
 
   static let dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
   var body: some View {
+    let mode = Rotation.scheduleModeOf(store.S)
+    let owner = Rotation.ownership(store.S)
     List {
-      Section("Week") {
-        ForEach(Plan.order(store.S), id: \.self) { wd in
-          Button { day = wd } label: {
-            HStack {
-              Text(Self.dayNames[wd]).foregroundStyle(.primary)
-              Spacer()
-              let names = Plan.routineIds(store.S, wd).compactMap { id in store.routines.first { $0["id"] == id } }.map { JS.string($0["name"]) }
-              Text(names.isEmpty ? "Rest" : names.joined(separator: " + ")).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .frame(minHeight: 44).contentShape(Rectangle())
+      Section {
+        if owner == .external {
+          // A coach's pass is not this app's to switch off: text, not a control.
+          Text("Rotation · Externally managed").font(.subheadline).foregroundStyle(.secondary).frame(minHeight: 44)
+            .accessibilityIdentifier("plan-mode-locked")
+        } else {
+          Picker("How you train", selection: Binding(get: { mode }, set: { setMode($0) })) {
+            Text("Weekly").tag("week")
+            Text("Cyclic").tag("rotation")
           }
-          .buttonStyle(.plain)   // a List tints a button's label: the day names would all read as links
-          .accessibilityIdentifier("day-\(wd)")
+          .pickerStyle(.segmented)
+          .accessibilityIdentifier("plan-mode")
         }
       }
+      .listRowSeparator(.hidden)
+      if Rotation.queueRecovery(store.S) {
+        Section {
+          Text("This rotation couldn’t be read. Another device may have written it.").font(.subheadline).foregroundStyle(.secondary)
+          Button("Discard it", role: .destructive) { store.apply([op("discard")]) }.frame(minHeight: 44).accessibilityIdentifier("discard-queue")
+        }
+      }
+      if mode == "rotation" { loop(owner) } else { week(Plan.order(store.S)) }
       Section {
         ForEach(Array(store.routines.enumerated()), id: \.offset) { _, r in
           NavigationLink { RoutineEditor(id: JS.string(r["id"])) } label: {
@@ -47,6 +61,181 @@ struct PlanView: View {
       }
     }
     .listStyle(.plain)
+    .environment(\.editMode, .constant(editingLoop && owner != .external ? .active : .inactive))
+    .modifier(PlanChrome(day: $day, newRoutine: $newRoutine, deleting: $deleting, opened: $opened))
+    .alert("Back to a fixed week?", isPresented: $confirmWeek) {
+      Button("Use Fixed Week") { store.apply([op("fixedWeek")]) }
+      Button("Cancel", role: .cancel) {}
+    } message: { Text("The loop stops. Your weekdays stay as they are, and the loop is saved for later.") }
+    .alert("Use this rotation?", isPresented: $confirmAdopt) {
+      Button("Use this rotation") { store.apply([op("save", ids: Rotation.loopIds(store.S), label: .string(""), adopt: true)]) }
+        .accessibilityIdentifier("adopt-confirm")
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("Your coach gives up control of this week: myGym owns the queue from here on and repeats these sessions by itself once they are all done. A new week from the coach’s app would replace this rotation."
+           + (Rotation.adoptionReplacesOwn(store.S) ? " Your own loop gets replaced." : ""))
+    }
+  }
+
+  /// One rotation operation, replayed here and queued for the server (Sync.rotationOp).
+  private func op(_ action: String, ids: [JSON]? = nil, label: JSON? = nil, adopt: Bool = false) -> JSON {
+    Sync.rotationOp(action, ids: ids, label: label, today: Dates.todayISO(), now: Date().timeIntervalSince1970 * 1000, newId: Plan.uid(), adopt: adopt)
+  }
+
+  /// Weekly or cyclic. Leaving a running loop asks first (its progress goes; the loop and the weekdays stay).
+  private func setMode(_ m: String) {
+    guard m != Rotation.scheduleModeOf(store.S) else { return }
+    if m == "week" && Rotation.ownership(store.S) == .managed { confirmWeek = true; return }
+    store.apply([op(m == "rotation" ? "choose" : "fixedWeek")])
+  }
+
+  /// Every edit is the save (Plan.jsx setSeq): by routine id, so progress already logged survives a reorder. Taking
+  /// out the last routine keeps Cyclic chosen with an empty loop.
+  private func setLoop(_ ids: [JSON]) {
+    let label: JSON = Rotation.queueOf(store.S)?["label"].flatMap { JS.truthy($0) ? $0 : nil } ?? store.S["rotation"]["label"] ?? .string("")
+    store.apply([ids.isEmpty ? op("empty") : op("save", ids: ids, label: label)])
+  }
+
+  private func name(_ id: JSON) -> String { store.routines.first { $0["id"] == id }.map { JS.string($0["name"]) } ?? JS.string(id) }
+
+  @ViewBuilder private func loop(_ owner: Rotation.Ownership) -> some View {
+    let today = Dates.todayISO()
+    let ids = Rotation.loopIds(store.S)
+    let v = Rotation.queueView(store.S, today)
+    let done = v.map { $0.items.count - $0.remaining.count } ?? 0
+    let external = owner == .external
+    // The round at a glance: what is next, and how far this round is.
+    if let v, !v.waiting, !external, let next = v.items.first(where: { $0.state == "next" }) {
+      Section {
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(alignment: .firstTextBaseline) {
+            Text("This round").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+            Spacer()
+            Text("\(done) of \(v.items.count) done").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+          }
+          Text(next.name).font(.title2.weight(.bold))
+          Text("Up next").font(.subheadline).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("this-round")
+        .listRowSeparator(.hidden)
+      }
+    }
+    Section {
+      if ids.isEmpty {
+        Text("No rotation yet. Add routines in the order you want to train them. The first one you haven’t logged stays up next.")
+          .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("loop-empty")
+      }
+      ForEach(Array(ids.enumerated()), id: \.element) { k, id in
+        let item = v?.items.dropFirst(k).first
+        HStack(spacing: 12) {
+          Group {
+            if item?.state == "done" { Image(systemName: "checkmark").font(.subheadline.weight(.bold)) }
+            else { Text("\(k + 1)").font(.subheadline.weight(.semibold).monospacedDigit()) }
+          }
+          .foregroundStyle(item?.state == "next" ? Color.white : item?.state == "done" ? Color.secondary : Color.primary)
+          .frame(width: 28, height: 28)
+          .background(item?.state == "next" ? Theme.accent : Color(.tertiarySystemFill), in: Circle())
+          .accessibilityHidden(true)
+          // Name and state as one element; the row's edit controls (Remove, Reorder) stay their own.
+          VStack(alignment: .leading, spacing: 2) {
+            Text(name(id))
+            Text(stateWord(item, id)).font(.subheadline).foregroundStyle(item?.state == "next" ? Theme.accent : .secondary)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityElement(children: .combine)
+          .accessibilityLabel("\(k + 1), \(name(id)), \(stateWord(item, id))")
+          .accessibilityIdentifier("loop-\(k)")
+        }
+        .frame(minHeight: 44)
+        .deleteDisabled(external)
+        .moveDisabled(external)
+      }
+      .onMove { from, to in var o = ids; o.move(fromOffsets: from, toOffset: to); setLoop(o) }
+      .onDelete { at in var o = ids; o.remove(atOffsets: at); setLoop(o) }
+    } header: {
+      HStack {
+        Text("The loop").font(.headline).foregroundStyle(Color(.label))
+        if external {
+          Text("Externally managed").font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Color(.tertiarySystemFill), in: Capsule()).accessibilityIdentifier("external-tag")
+        }
+        Spacer()
+        if !external {
+          // Edit and Add beside the list they change.
+          if !ids.isEmpty {
+            Button(editingLoop ? "Done" : "Edit") { editingLoop.toggle() }.font(.subheadline.weight(.semibold))
+              .frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("loop-edit")
+          }
+          let rest = store.routines.filter { r in !ids.contains(r["id"] ?? .null) }
+          Menu {
+            ForEach(Array(rest.enumerated()), id: \.offset) { _, r in
+              Button(JS.string(r["name"])) { setLoop(ids + [r["id"] ?? .null]) }
+            }
+          } label: { Label("Add", systemImage: "plus").font(.subheadline.weight(.semibold)).frame(minHeight: 44) }
+          .disabled(rest.isEmpty)
+          .accessibilityIdentifier("loop-add")
+        }
+      }
+      .textCase(nil)
+      .foregroundStyle(Theme.accent)
+    } footer: {
+      if !ids.isEmpty {
+        Text(([v.map { $0.waiting ? "Next round starts \(TodayView.shortDay($0.startsOn))." : "\(done) of \($0.items.count) done this round." }]
+              + [external ? nil : editingLoop ? "Drag to reorder. Tap the minus to take one out." : "Trained out of order? Just pick another routine on Start Workout."])
+             .compactMap { $0 }.joined(separator: " "))
+          .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("loop-footer")
+      }
+    }
+    Section {
+      if external {
+        Button("Use this rotation") { confirmAdopt = true }.foregroundStyle(Theme.accent).frame(minHeight: 44).accessibilityIdentifier("adopt")
+      } else if v != nil {
+        // Throws this round away and starts the saved loop again today.
+        Button("Start the loop over") { store.apply([op("newPass")]) }.foregroundStyle(Theme.accent).frame(minHeight: 44).accessibilityIdentifier("loop-restart")
+      } else if !Rotation.queueRecovery(store.S) && !ids.isEmpty {
+        Button("Start the loop") { store.apply([op("choose")]) }.foregroundStyle(Theme.accent).frame(minHeight: 44).accessibilityIdentifier("loop-start")
+      }
+    }
+    // The weekdays that add a routine the loop does not have ride along beside it (effectiveRoutineIds).
+    let extra = Plan.order(store.S).filter { wd in Plan.routineIds(store.S, wd).contains { !ids.contains($0) } }
+    if !extra.isEmpty { week(extra, title: "Also on fixed days") }
+  }
+
+  private func stateWord(_ item: Rotation.Item?, _ id: JSON) -> String {
+    guard let item else { return "\(JS.arrayOf(store.routines.first { $0["id"] == id }?["ex"]).count) exercises" }
+    return item.state == "pinned" ? TodayView.shortDay(item.on ?? "") : ["done": "Done", "next": "Up next", "later": "Later"][item.state] ?? ""
+  }
+
+  private func week(_ days: [Int], title: String = "Week") -> some View {
+      Section(title) {
+        ForEach(days, id: \.self) { wd in
+          Button { day = wd } label: {
+            HStack {
+              Text(Self.dayNames[wd]).foregroundStyle(.primary)
+              Spacer()
+              let names = Plan.routineIds(store.S, wd).compactMap { id in store.routines.first { $0["id"] == id } }.map { JS.string($0["name"]) }
+              Text(names.isEmpty ? "Rest" : names.joined(separator: " + ")).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)   // a List tints a button's label: the day names would all read as links
+          .accessibilityIdentifier("day-\(wd)")
+        }
+      }
+  }
+}
+
+/// The Plan tab's toolbar, sheets and alerts.
+private struct PlanChrome: ViewModifier {
+  @Environment(GymStore.self) private var store
+  @Binding var day: Int?
+  @Binding var newRoutine: String?
+  @Binding var deleting: JSON?
+  @Binding var opened: String?
+
+  func body(content: Content) -> some View {
+    content
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Button { newRoutine = "" } label: { Image(systemName: "plus").frame(minWidth: 44, minHeight: 44) }
@@ -70,7 +259,7 @@ struct PlanView: View {
     .alert("Delete this routine?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
       Button("Delete", role: .destructive) { if let id = deleting { store.apply(Plan.deleteRoutineOps(store.S, JS.string(id))) } }
       Button("Cancel", role: .cancel) {}
-    } message: { Text("Its days in the week go back to rest. Workouts you logged with it stay.") }
+    } message: { Text("It comes off every day of the week it is on; a day it had to itself becomes a rest day. Workouts you logged with it stay.") }
   }
 }
 
@@ -139,27 +328,31 @@ struct RoutineEditor: View {
       }
       Section {
         ForEach(Array(JS.arrayOf(d["ex"]).enumerated()), id: \.offset) { i, cfg in
-          let row = HStack(spacing: 8) {
-            Button { editing = i } label: {
-              VStack(alignment: .leading, spacing: 2) {
-                Text(Today.exerciseName(cfg["id"])).foregroundStyle(.primary)
-                Text(Self.line(cfg, unit: store.doc.unit)).font(.subheadline).foregroundStyle(.secondary)
-              }
-              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("routine-ex-\(i)")
-            // A pyramid's sets are its own list of targets: those stay in its settings.
-            if !Pyramid.isPyramid(cfg) {
-              SetCount(n: RoutineDraft.workingSets(cfg), name: Today.exerciseName(cfg["id"]), id: "routine-sets-\(i)") { n in
-                edit { RoutineDraft.setSets(&$0, i, n) }
+          let pyramid = Pyramid.isPyramid(cfg)
+          let name = Button { editing = i } label: {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(Today.exerciseName(cfg["id"])).foregroundStyle(.primary)
+              // The set count shows once: in the − n + beside it (a pyramid, which has none, keeps it here).
+              Text(Self.line(cfg, unit: store.doc.unit, sets: pyramid)).font(.subheadline).foregroundStyle(.secondary)
+              if History.storedBeyondRows(cfg) {
+                Text("Saved with more sets than a workout holds: it starts with \(RoutineDraft.workingSets(cfg)).")
+                  .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("routine-sets-note-\(i)")
               }
             }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
           }
-          // At the largest text sizes the count goes under the name, so neither is squeezed to a sliver.
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("routine-ex-\(i)")
+          // A pyramid's sets are its own list of targets: those stay in its settings.
+          let count = SetCount(n: RoutineDraft.workingSets(cfg), name: Today.exerciseName(cfg["id"]), id: "routine-sets-\(i)") { n in
+            edit { RoutineDraft.setSets(&$0, i, n) }
+          }
+          // At the largest text sizes the name takes the whole width and the count goes under it.
           if dynamicType.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) { row }
-          } else { row }
+            VStack(alignment: .leading, spacing: 8) { name; if !pyramid { count } }
+          } else {
+            HStack(spacing: 8) { name; if !pyramid { count } }
+          }
         }
         .onMove { from, to in edit { var ex = JS.arrayOf($0["ex"]); ex.move(fromOffsets: from, toOffset: to); $0["ex"] = .array(History.cleanupSg(ex)) } }
         .onDelete { set in edit { var ex = JS.arrayOf($0["ex"]); ex.remove(atOffsets: set); $0["ex"] = .array(History.cleanupSg(ex)) } }
@@ -213,22 +406,20 @@ struct RoutineEditor: View {
     draft = d
   }
 
-  /// "3 × 8 · 60 kg · Linear progression"
-  static func line(_ cfg: JSON, unit: String) -> String {
+  /// "8 reps · 60 kg" (with `sets`: "3 × 8 · 60 kg"). The progression is in the exercise's settings (tap it).
+  static func line(_ cfg: JSON, unit: String, sets: Bool = true) -> String {
     let mode = History.modeOf(cfg)
-    let n = Labels.num(cfg["sets"] ?? .number(1))
+    let n = "\(RoutineDraft.workingSets(cfg))"   // the rows a workout starts with, never the raw number
     var parts: [String]
     switch mode {
-    case "cardio": parts = ["\(n) × \(Labels.num(JS.truthy(cfg["min"]) ? cfg["min"] : .number(20))) min"]
-    case "time": parts = ["\(n) × \(History.fmtSec(JS.truthy(cfg["sec"]) ? cfg["sec"] : .number(45)))"]
+    case "cardio": parts = ["\(sets ? "\(n) × " : "")\(Labels.num(JS.truthy(cfg["min"]) ? cfg["min"] : .number(20))) min"]
+    case "time": parts = ["\(sets ? "\(n) × " : "")\(History.fmtSec(JS.truthy(cfg["sec"]) ? cfg["sec"] : .number(45)))"]
     default:
       let range = JS.gt(cfg["repsMin"], 0) && JS.number(cfg["repsMin"]) < JS.number(cfg["reps"]) ? "\(Labels.num(cfg["repsMin"]))–" : ""
-      parts = ["\(n) × \(range)\(Labels.num(cfg["reps"]))"]
+      parts = [sets ? "\(n) × \(range)\(Labels.num(cfg["reps"]))" : "\(range)\(Labels.num(cfg["reps"])) reps"]
     }
     if JS.gt(cfg["weight"], 0) { parts.append("\(History.isBw(cfg) ? "+" : "")\(Labels.num(cfg["weight"])) \(unit)") }
     if History.isPerSide(cfg) { parts.append("per side") }
-    let policy = Progression.policyFor(cfg, nil, mode)
-    if policy != "off" { parts.append(ExerciseConfigSheet.policyNames[policy] ?? policy) }
     return parts.joined(separator: " · ")
   }
 }

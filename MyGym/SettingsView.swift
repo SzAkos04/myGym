@@ -5,6 +5,9 @@ struct SettingsView: View {
   @Environment(GymStore.self) private var store
   @Environment(\.dismiss) private var dismiss
   @State private var showSync = false
+  /// The backup file once Export was tapped and it was written; nil until then (opening Settings writes nothing).
+  @State private var exported: ExportFile?
+  @State private var exportError: String?
   /// Import a backup (Today runs the file picker): only on a phone with no server, where the backup is the profile.
   var importBackup: (() -> Void)? = nil
 
@@ -42,10 +45,8 @@ struct SettingsView: View {
             Button("Import a backup") { importBackup() }.frame(minHeight: 44).disabled(store.active != nil)
               .accessibilityIdentifier("menu-import")
           }
-          if let file = store.backupFile() {
-            ShareLink(item: file) { Text("Export backup (JSON)").frame(minHeight: 44) }
-              .accessibilityIdentifier("settings-export")
-          }
+          Button { export() } label: { Text("Export backup (JSON)").frame(minHeight: 44) }
+            .accessibilityIdentifier("settings-export")
         }
         Section("About") {
           LabeledContent("Version", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")
@@ -57,7 +58,28 @@ struct SettingsView: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("settings-done") } }
       .sheet(isPresented: $showSync) { SyncView() }
+      .sheet(item: $exported) { f in ShareSheet(url: f.url).ignoresSafeArea() }
+      .alert("Could not export", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
+        Button("Try again") { exportError = nil; export() }.accessibilityIdentifier("export-retry")
+        Button("Cancel", role: .cancel) { exportError = nil }
+      } message: { Text(exportError ?? "") }
     }
     .accessibilityIdentifier("screen.settings")
   }
+}
+
+extension SettingsView {
+  private func export() {
+    do { exported = ExportFile(url: try store.backupFile()) }
+    catch { exportError = "The backup file could not be written: \(error.localizedDescription)" }
+  }
+}
+
+struct ExportFile: Identifiable { let url: URL; var id: URL { url } }
+
+/// The system share sheet for one file.
+struct ShareSheet: UIViewControllerRepresentable {
+  let url: URL
+  func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [url], applicationActivities: nil) }
+  func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }

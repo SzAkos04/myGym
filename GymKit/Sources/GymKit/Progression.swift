@@ -231,7 +231,7 @@ public enum Progression {
     let tr = session?["target"]["reps"], goal = session?["goal"]
     let want = JS.truthy(tr) ? JS.number(tr) : JS.truthy(goal) ? JS.number(goal) : JS.number(range["repsMin"])
     let reps = JS.min(JS.number(range["reps"]), JS.max(JS.number(range["repsMin"]), want))
-    return Array(repeating: reps, count: n.isFinite && n > 0 ? Int(n) : 0)
+    return Array(repeating: reps, count: JS.int(n, 0, History.maxRows))
   }
 
   static func tripleActive(_ session: Obj) -> Double {
@@ -475,10 +475,10 @@ public enum Progression {
       let got = rows.enumerated().map { k, r in JS.min(top, JS.max(r, k < lastReps.count && JS.truthy(lastReps[k]) ? JS.number(lastReps[k]) : 0)) }
       let climb = { (v: Double) in JS.min(top, JS.max(bottom, v + step)) }
       let n = got.count
-      let baseLow = JS.min(Array(got.prefix(Swift.min(n, Int(setsMin)))))
+      let baseLow = JS.min(Array(got.prefix(Swift.min(n, JS.int(setsMin, 0, History.maxRows)))))
       if Double(n) <= setsMin && baseLow < top {
         let aim = climb(baseLow)
-        return out("hold", w, Array(repeating: aim, count: Int(JS.max(Double(n), setsMin))), why("Same weight, aim for {0} reps in every set.", .num(aim)))
+        return out("hold", w, Array(repeating: aim, count: JS.int(JS.max(Double(n), setsMin), 0, History.maxRows)), why("Same weight, aim for {0} reps in every set.", .num(aim)))
       }
       let active = got.last ?? .nan
       if Double(n) > setsMin && active < top {

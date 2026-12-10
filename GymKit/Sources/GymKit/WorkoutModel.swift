@@ -24,6 +24,13 @@ public enum WorkoutModel {
   }
 
   public static func isWarmupRow(_ set: JSON?) -> Bool { phaseForSet(set) == "warmup" }
+  /// A set's number as the live workout and History show it: warm-ups W1, W2…, work sets from 1, a timed L/R pair one set.
+  public static func setNumber(_ sets: [JSON], _ i: Int) -> String {
+    let warm = isWarmupRow(sets[i])
+    let n = sets.prefix(i + 1).filter { isWarmupRow($0) == warm }.count
+    let shown = JS.truthy(sets[i]["side"]) ? (n + 1) / 2 : n
+    return warm ? "W\(shown)" : "\(shown)"
+  }
 
   // MARK: drop-sets, rest-pause, failure
 

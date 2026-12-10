@@ -12,7 +12,7 @@ struct TodayView: View {
   @State private var showSync = false
   @State private var showSettings = false
   @State private var starting: JSON?
-  /// How many of today's exercises the list shows before "Show all".
+  /// Today's exercises, one by one with their numbers: folded away until "Show exercises".
   @State private var showAll = false
   @State private var newRoutine: String?
   @State private var opened: String?
@@ -20,21 +20,23 @@ struct TodayView: View {
 
   var body: some View {
     let iso = Dates.todayISO()
-    let today = Today.routineIds(store.S, iso)
+    // What is scheduled today, the cycle's next session when it is today's, or a finished round's next one before its
+    // first day (Today.startCard): each named as what it is.
+    let card = Today.startCard(store.S, iso)
+    let today = card?.ids ?? []
     let todays = today.compactMap(routine)
+    let warnings = store.storageIssue != nil || store.syncState == .signedOut || (store.connection != nil && store.waiting > 0 && store.syncState != .signedOut)
     List {
-      Section {
-        VStack(alignment: .leading, spacing: 4) {
-          // English, like the rest of the UI (the phone's region would make it "December 9., Wednesday")
-          Text(Date().formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "en_GB"))))
-            .font(.subheadline).foregroundStyle(.secondary)
-          if store.serverStatus != .demo && !(store.isBlank && store.connection == nil && store.owner == nil) {
-            Button { showSync = true } label: { ServerStatusRow(status: store.serverStatus) }
-              .buttonStyle(.plain).accessibilityIdentifier("server-status")
-          }
+      // Only what needs doing sits above the workout: a save that failed, a sign-out, changes waiting for the server.
+      // How the server is doing otherwise ("Synced 2 min ago") is at the bottom.
+      if warnings {
+        Section {
           if let issue = store.storageIssue {
             Button(issue) { showSync = true }.font(.subheadline).foregroundStyle(.red).frame(minHeight: 44)
               .buttonStyle(.plain).accessibilityIdentifier("storage-banner")
+          }
+          if store.syncState == .signedOut {
+            Button { showSync = true } label: { ServerStatusRow(status: store.serverStatus) }.buttonStyle(.plain).accessibilityIdentifier("server-status")
           }
           if store.connection != nil && store.syncState != .signedOut && store.waiting > 0 {
             Button(Labels.waitingBanner(store.waiting)) { showSync = true }.font(.subheadline).frame(minHeight: 44)
@@ -46,44 +48,82 @@ struct TodayView: View {
 
       if let a = store.active {
         Section {
-          Text(JS.string(a["name"])).font(.title.weight(.bold))
-          Text("In progress · \(Today.setsLabel(.object(a)))").foregroundStyle(.secondary).monospacedDigit()
-          Button("Resume") { workoutShown = true }.buttonStyle(PrimaryButton()).accessibilityIdentifier("resume")
+          VStack(alignment: .leading, spacing: 2) {
+            Text(JS.string(a["name"])).font(.title2.weight(.bold))
+            Text("In progress · \(Today.setsLabel(.object(a)))").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+          }
+          .listRowSeparator(.hidden)
+          // Opened from the bar over the tab bar (RootView): no second Resume here.
+        }
+      } else if !todays.isEmpty {
+        let exercises = todays.flatMap { r in JS.arrayOf(r["ex"]).map { (r, $0) } }
+        let sets = exercises.reduce(0) { $0 + RoutineDraft.workingSets($1.1) }
+        Section {
+          VStack(alignment: .leading, spacing: 2) {
+            Group {
+              switch card?.kind {
+              case .cycle?: Text("Up next in your cycle · today")
+              case .waiting(let d)?: Text("Round done · next round starts \(Self.shortDay(d))")
+              default: Text("Today · \(Self.dayLine)")
+              }
+            }
+            .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("today-when")
+            Text(Session.deriveSessionName(todays.map { JS.string($0["name"]) }) ?? "Workout").font(.title2.weight(.bold))
+              .accessibilityIdentifier("today-name")
+            Text("\(Labels.count(exercises.count, "exercise", "exercises")) · \(Labels.count(sets, "set", "sets"))")
+              .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("today-summary")
+          }
+          .accessibilityElement(children: .combine)
+          .listRowSeparator(.hidden)
+          // Before the round's first day it is an early start, which counts for the new round.
+          Button(card.map { if case .waiting = $0.kind { return "Start early" }; return "Start" } ?? "Start") { start(today) }
+            .buttonStyle(PrimaryButton()).accessibilityIdentifier("start-today")
+            .listRowSeparator(.hidden)
+          // The whole prescription, one tap away.
+          DisclosureGroup(isExpanded: $showAll) {
+            ForEach(Array(exercises.enumerated()), id: \.offset) { k, pair in
+              HStack(alignment: .firstTextBaseline) {
+                Text(Today.exerciseName(pair.1["id"])).lineLimit(2)
+                Spacer()
+                Text(store.nextLine(pair.1, routine: pair.0))
+                  .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+              }
+              // One element per exercise (a list row reads as one), named for the tests.
+              .accessibilityElement(children: .combine).accessibilityIdentifier("next-\(JS.string(pair.0["id"]))-\(k)")
+            }
+          } label: {
+            // The id on the label: on the group it would name every row inside it too.
+            Text(showAll ? "Hide exercises" : "Show exercises").font(.subheadline.weight(.semibold)).accessibilityIdentifier("show-all")
+          }
+          .frame(minHeight: 44)
+          .listRowSeparator(.hidden)
+          Button("Start an Empty Workout") { start([]) }.buttonStyle(SecondaryButton()).accessibilityIdentifier("quick-start")
             .listRowSeparator(.hidden)
         }
       } else {
         Section {
+          Text(Self.dayLine).font(.subheadline).foregroundStyle(.secondary).listRowSeparator(.hidden)
           Button("Start an Empty Workout") { start([]) }.buttonStyle(PrimaryButton()).accessibilityIdentifier("quick-start")
             .listRowSeparator(.hidden)
-        } header: { Text("Quick Start").font(.headline).foregroundStyle(Color(.label)).textCase(nil) }
-      }
-      if store.active == nil && !todays.isEmpty {
-        let exercises = todays.flatMap { r in JS.arrayOf(r["ex"]).map { (r, $0) } }
-        Section {
-          Text(Session.deriveSessionName(todays.map { JS.string($0["name"]) }) ?? "Workout").font(.title.weight(.bold))
-            .listRowSeparator(.hidden, edges: .top)
-          ForEach(Array(exercises.prefix(showAll ? exercises.count : 8).enumerated()), id: \.offset) { k, pair in
-            HStack(alignment: .firstTextBaseline) {
-              Text(Today.exerciseName(pair.1["id"])).lineLimit(1)
-              Spacer()
-              Text(store.nextLine(pair.1, routine: pair.0))
-                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
-                .accessibilityIdentifier("next-\(JS.string(pair.0["id"]))-\(k)")
-            }
-          }
-          if exercises.count > 8 && !showAll {
-            Button("Show all \(exercises.count)") { showAll = true }.frame(minHeight: 44).accessibilityIdentifier("show-all")
-          }
-          Button("Start") { start(today) }.buttonStyle(PrimaryButton()).accessibilityIdentifier("start-today")
-            .listRowSeparator(.hidden)
         }
-      } else if store.isBlank && store.connection == nil && store.owner == nil && !store.demo {
+        if store.isBlank && store.connection == nil && store.owner == nil && !store.demo {
+          Section {
+            Text("Nothing here yet.").foregroundStyle(.secondary)
+            Button("Connect to your server") { showSync = true }.frame(minHeight: 44).accessibilityIdentifier("connect")
+            Button("Import a backup") { importing = true }.frame(minHeight: 44).accessibilityIdentifier("import-backup")
+            Button("Try with demo data") { try? store.loadDemo() }.frame(minHeight: 44).accessibilityIdentifier("load-demo")
+          } header: { Text("Get started") }
+        }
+      }
+
+      // A cyclic split: how far this round is, each session a tap to start (in any order), and what is next.
+      if Rotation.scheduleModeOf(store.S) == "rotation" {
         Section {
-          Text("Nothing here yet.").foregroundStyle(.secondary)
-          Button("Connect to your server") { showSync = true }.frame(minHeight: 44).accessibilityIdentifier("connect")
-          Button("Import a backup") { importing = true }.frame(minHeight: 44).accessibilityIdentifier("import-backup")
-          Button("Try with demo data") { try? store.loadDemo() }.frame(minHeight: 44).accessibilityIdentifier("load-demo")
-        } header: { Text("Get started") }
+          RoundRow(iso: iso) { id in
+            if store.active != nil { workoutShown = true } else { starting = routine(id) }
+          }
+          .listRowSeparator(.hidden)
+        }
       }
 
       if store.active == nil {
@@ -113,6 +153,12 @@ struct TodayView: View {
           .textCase(nil)
         }
       }
+      if store.serverStatus != .demo && store.syncState != .signedOut && !(store.isBlank && store.connection == nil && store.owner == nil) {
+        Section {
+          Button { showSync = true } label: { ServerStatusRow(status: store.serverStatus) }
+            .buttonStyle(.plain).accessibilityIdentifier("server-status")
+        }
+      }
     }
     .listStyle(.plain)
     // In a task of its own: SwiftUI cancels the refresh action's task when the view redraws mid-refresh, and the
@@ -122,6 +168,7 @@ struct TodayView: View {
     .sheet(isPresented: $showSettings) { SettingsView(importBackup: { showSettings = false; importing = true }) }
     .accessibilityIdentifier("screen.home")
     .navigationTitle("Start Workout")
+    .navigationBarTitleDisplayMode(.inline)   // a compact heading: Start or Resume right under it
     .navigationDestination(item: $opened) { RoutineEditor(id: $0) }
     .alert("New template", isPresented: Binding(get: { newRoutine != nil }, set: { if !$0 { newRoutine = nil } })) {
       TextField("Name", text: Binding(get: { newRoutine ?? "" }, set: { newRoutine = $0 }))
@@ -145,15 +192,18 @@ struct TodayView: View {
       guard case .success(let url) = result else { return }
       let ok = url.startAccessingSecurityScopedResource()
       defer { if ok { url.stopAccessingSecurityScopedResource() } }
-      do { try store.importBackup(Data(contentsOf: url)) }
-      catch GymStore.ProfileError.notEmpty { replacing = try? Data(contentsOf: url) }
+      // Read once; the store checks it is a backup before anything is asked, and the same bytes go in on Replace.
+      let data: Data
+      do { data = try Data(contentsOf: url) } catch { importError = "The file could not be read: \(error.localizedDescription)"; return }
+      do { try store.importBackup(data) }
+      catch GymStore.ProfileError.notEmpty { replacing = data }
       catch GymStore.ProfileError.paired { importError = "This phone syncs with your server: import the backup in the web app instead." }
       catch GymStore.ProfileError.running { importError = "Finish or discard the running workout first." }
       catch { importError = "That file is not a myGym backup. Use Settings → Export backup (JSON) in the web app." }
     }
     .confirmationDialog("Replace this phone's data?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }), titleVisibility: .visible) {
       Button("Replace with the backup", role: .destructive) {
-        if let d = replacing { do { try store.importBackup(d, replace: true) } catch { importError = "That file is not a myGym backup." } }
+        if let d = replacing { do { try store.importBackup(d, replace: true) } catch { importError = "The backup could not be put in: \(error.localizedDescription)" } }
         replacing = nil
       }
     } message: { Text("Every workout and routine on this phone is replaced by the backup's.") }
@@ -161,6 +211,13 @@ struct TodayView: View {
       Button("OK") { importError = nil }
     } message: { Text(importError ?? "") }
   }
+
+  /// "Thursday 10 December", in English like the rest of the UI (the phone's region would make it "December 9., Wednesday").
+  /// "Fri 11 Dec": a round's first day, a pinned session's day.
+  static func shortDay(_ iso: String) -> String {
+    Dates.noon(iso)?.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).locale(Locale(identifier: "en_GB"))) ?? iso
+  }
+  static var dayLine: String { Date().formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "en_GB"))) }
 
   private func routine(_ id: JSON) -> JSON? { store.routines.first { $0["id"] == id } }
   private func start(_ ids: [JSON]) { store.start(ids); workoutShown = true }
@@ -205,5 +262,66 @@ struct ServerStatusRow: View {
     Text(text).font(.subheadline).foregroundStyle(color)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .contentShape(Rectangle())
+  }
+}
+
+/// Home's round row (QueueRow.jsx): the round's label and count, one chip per session in order (done ones ticked and
+/// inert, the next one lit, a pinned one with its day), and the status line. Any unfinished chip starts that routine.
+private struct RoundRow: View {
+  @Environment(GymStore.self) private var store
+  let iso: String
+  let onStart: (JSON) -> Void
+
+  var body: some View {
+    if let v = Rotation.queueView(store.S, iso) {
+      let managed = Rotation.ownership(store.S) == .managed
+      let done = v.items.count - v.remaining.count
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(alignment: .firstTextBaseline) {
+          Text(managed || v.label.isEmpty ? "Rotation" : v.label).font(.subheadline.weight(.semibold))
+          Spacer()
+          Text(managed ? "\(done) of \(v.items.count) done this round" : "\(done) / \(v.items.count)")
+            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).accessibilityIdentifier("round-count")
+        }
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            ForEach(Array(v.items.enumerated()), id: \.offset) { k, item in
+              let word = item.state == "pinned" ? TodayView.shortDay(item.on ?? "") : ["done": "Done", "next": "Up next", "later": "Later"][item.state] ?? ""
+              Button { onStart(item.id) } label: {
+                HStack(spacing: 4) {
+                  if item.state == "done" { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
+                  Text(item.name).font(.subheadline.weight(.semibold))
+                  Text(word).font(.caption).foregroundStyle(item.state == "next" ? .white.opacity(0.9) : .secondary)
+                }
+                .padding(.horizontal, 12).frame(minHeight: 36)
+                .foregroundStyle(item.state == "next" ? Color.white : Color.primary)
+                .background(item.state == "next" ? Theme.accent : Color(.tertiarySystemFill), in: Capsule())
+                .frame(minHeight: 44).contentShape(Rectangle())
+              }
+              .buttonStyle(.borderless)
+              .disabled(item.state == "done")
+              .opacity(item.state == "done" ? 0.6 : 1)
+              .accessibilityLabel("\(item.name), \(word)")
+              .accessibilityIdentifier("round-chip-\(k)")
+            }
+          }
+        }
+        Text(status(managed)).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("round-status")
+      }
+    } else if !Rotation.queueRecovery(store.S) {
+      Text(Rotation.loopIds(store.S).isEmpty ? "No rotation yet. Add routines to it in Plan." : "The loop is not running. Start it in Plan.")
+        .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("round-status")
+    }
+  }
+
+  private func status(_ managed: Bool) -> String {
+    switch Rotation.roundStatus(store.S, iso) {
+    case .complete?: managed ? "Round complete" : "Week complete, ask the coach"
+    case .waiting(let d)?: managed ? "Next round starts \(TodayView.shortDay(d))." : "Next week starts \(TodayView.shortDay(d))"
+    case .today(let n)?: "Next: \(n), today"
+    case .next(let n)?: "Next: \(n)"
+    case .pinned(let n, let d)?: "Next: \(n) · \(TodayView.shortDay(d))"
+    case nil: ""
+    }
   }
 }

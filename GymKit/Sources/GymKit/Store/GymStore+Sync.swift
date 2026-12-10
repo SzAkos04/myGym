@@ -93,11 +93,19 @@ extension GymStore {
   }
 
   /// The profile as the web's "Export backup (JSON)" writes it (the running session left out), in a file to share.
-  func backupFile() -> URL? {
+  /// Written only when Export is tapped, into `export/` beside the document (only the latest one is kept); throws
+  /// when it cannot be written, so the screen can say so and offer to try again.
+  func backupFile(today: String = Dates.todayISO()) throws -> URL {
     var raw = doc.raw
     raw["active"] = nil
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("mygym-backup-\(Dates.todayISO()).json")
-    do { try JSON.object(raw).data().write(to: url, options: .atomic); return url } catch { return nil }
+    let folder = (dir ?? FileManager.default.temporaryDirectory).appendingPathComponent("export")
+    let url = folder.appendingPathComponent("mygym-backup-\(today).json")
+    // Written whole first (an atomic write: a file of the same name stays as it was if this fails); older exports
+    // go only after it is there.
+    try env.disk.write(JSON.object(raw).data(), to: url)
+    let others = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    for old in others where old.lastPathComponent != url.lastPathComponent { try? env.disk.remove(old) }
+    return url
   }
 
   /// One operation onto the log, in the unit its weights are written in (Sync.inUnit converts it if the web

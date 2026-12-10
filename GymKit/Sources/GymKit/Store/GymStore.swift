@@ -28,16 +28,25 @@ struct StoreEnv {
 final class GymStore {
   private(set) var doc: GymDocument
   private let file: DocumentFile?
-  private let saveQueue = DispatchQueue(label: "mygym.save")
+  let saveQueue = DispatchQueue(label: "mygym.save")
   @ObservationIgnored private let saves = SaveLedger()
   let demo: Bool
   let env: StoreEnv
 
   /// The rest running after a set: when it ends and how long it was.
-  struct Rest: Equatable { var ends: Date; var total: Double }
+  struct Rest: Equatable {
+    var ends: Date; var total: Double
+    /// Seconds to go at `now` (negative once it is over): the panel's countdown and the notification's delay.
+    func left(at now: Date) -> Double { ends.timeIntervalSince(now) }
+  }
   var rest: Rest?
   /// What the last finish found, for the summary sheet.
   var summary: Live.Finished?
+  /// Whether that finished workout is on this phone's disk: Saved only once the write holding it has succeeded.
+  /// Separate from the server: a finish saved here is saved, whether or not it has reached the server yet.
+  enum SaveState: Equatable { case pending, saved, failed, demo }
+  var finishSave: SaveState?
+  @ObservationIgnored private var finishTicket: Int?
   /// Whether a ticked set starts the rest timer. Off until switched on (the workout's ⋯ menu); a setting of this
   /// phone, not of the profile, so it stays out of the document the web app shares. Demo mode keeps it in memory.
   var autoRest: Bool {
@@ -148,9 +157,9 @@ final class GymStore {
 
   /// The document changed: shown at once, saved in the background in order. A save that fails says so, and the
   /// next one (every change writes the whole document) or `flush()` tries again.
-  func commit(_ raw: [String: JSON]) {
+  @discardableResult func commit(_ raw: [String: JSON]) -> Int? {
     doc.raw = raw
-    guard let file, !documentUnreadable else { return }
+    guard let file, !documentUnreadable else { return nil }
     let snapshot = doc, ledger = saves
     let n = ledger.next()
     saveQueue.async { [weak self] in
@@ -158,6 +167,7 @@ final class GymStore {
       ledger.done(n, ok: ok)
       Task { @MainActor in self?.noteSaves() }
     }
+    return n
   }
 
   /// Waits for the saves already queued (the app is going to the background), and tries again what failed.
@@ -173,7 +183,24 @@ final class GymStore {
     if connectionUnsaved { try? saveConnection() }
   }
 
-  private func noteSaves() { let failed = saves.lastFailed; if documentUnsaved != failed { documentUnsaved = failed } }
+  private func noteSaves() {
+    let snap = saves.snapshot   // one read: a save completing meanwhile cannot mix its result with another's
+    if documentUnsaved != snap.failed { documentUnsaved = snap.failed }
+    if let t = finishTicket, let next = Self.finishState(ticket: t, snap) {
+      if finishSave != next { finishSave = next }
+      if next == .saved { finishTicket = nil }
+    }
+  }
+
+  /// The finish written in save `ticket`: saved once a save at or after it succeeded (every save writes the whole
+  /// document, the finished workout in it); failed when the saves since it are done and none succeeded; nil while
+  /// it is still being written.
+  static func finishState(ticket t: Int, _ s: SaveLedger.Snapshot) -> SaveState? {
+    s.newestOK >= t ? .saved : s.newestDone >= t ? .failed : nil
+  }
+
+  /// The summary's "Try again": writes the document as it is now (the finished workout in it) once more.
+  func retrySave() { flush() }
 
   private func setActive(_ a: Obj?) {
     var raw = doc.raw
@@ -210,6 +237,14 @@ final class GymStore {
   func makeWarmup(_ idx: Int, _ i: Int) { if let a = active { setActive(Live.makeWarmup(a, idx, i)) } }
   func makeWork(_ idx: Int, _ i: Int) { if let a = active { setActive(Live.makeWork(a, idx, i)) } }
   func copySet(_ idx: Int, _ i: Int) { if let a = active { setActive(Live.copySet(a, idx, i)) } }
+  /// The set number's actions (Live.setActions): one more drop (each limb its own on a per-side set), a drop stage edited
+  /// or removed.
+  func addDrop(_ idx: Int, _ i: Int) { if let a = active { setActive(Live.addDrop(a, idx, i, S: .object(doc.raw))) } }
+  func setDropField(_ idx: Int, _ i: Int, _ k: Int, _ field: String, _ v: Double?) { if let a = active { setActive(Live.setDropField(a, idx, i, k, field, v.map(JSON.num))) } }
+  func setSideDropField(_ idx: Int, _ i: Int, _ side: String, _ k: Int, _ field: String, _ v: Double?) {
+    if let a = active { setActive(Live.setSideDropField(a, idx, i, side, k, field, v.map(JSON.num))) }
+  }
+  func removeDropStage(_ idx: Int, _ i: Int, _ k: Int) { if let a = active { setActive(Live.removeDropStage(a, idx, i, k)) } }
   func setNote(_ idx: Int, _ text: String) { if let a = active { setActive(Live.setNote(a, idx, text)) } }
   /// false when it is the exercise's last set (one always stays).
   @discardableResult func removeSet(_ idx: Int, _ i: Int) -> Bool {
@@ -246,7 +281,11 @@ final class GymStore {
   }
 
   func skipRest() { rest = nil }
-  func addRest(_ sec: Double) { if let r = rest { rest = Rest(ends: r.ends.addingTimeInterval(sec), total: r.total + sec) } }
+  /// +30 s: a rest still running ends that much later; one already over starts again from now.
+  func addRest(_ sec: Double, now: Date = Date()) {
+    guard let r = rest else { return }
+    rest = r.ends > now ? Rest(ends: r.ends.addingTimeInterval(sec), total: r.total + sec) : Rest(ends: now.addingTimeInterval(sec), total: sec)
+  }
 
   /// What to do with the sets still open when the session is saved.
   enum FinishMode { case asIs, tickAll, dropUnfinished }
@@ -264,7 +303,9 @@ final class GymStore {
     let now = Date().timeIntervalSince1970 * 1000
     guard let f = Live.finish(raw, now: now) else { return }
     let before = JS.objectOf(doc.raw["exWeights"])
-    commit(f.state)
+    let ticket = commit(f.state)
+    finishTicket = ticket
+    finishSave = demo ? .demo : ticket == nil ? .failed : .pending
     rest = nil
     summary = f
     // Paired: the workout goes to the server as an operation (and stays here meanwhile), right away when it can;
@@ -301,8 +342,8 @@ final class GymStore {
   func importBackup(_ data: Data, replace: Bool = false) throws {
     if connection != nil || owner != nil || pending != nil { throw ProfileError.paired }
     if active != nil { throw ProfileError.running }
+    let next = try Backup.read(data)   // first: a file that is not a backup is never offered as a replacement
     if !isBlank && !replace { throw ProfileError.notEmpty }
-    let next = try Backup.read(data)
     Catalog.shared.registerCustom(next.raw["customEx"])
     rest = nil
     commit(next.raw)
@@ -323,7 +364,7 @@ final class GymStore {
     let mode = History.modeOf(cfg)
     let unit = doc.unit
     if mode == "cardio" { return "\(Today.num(JS.number(t["min"] ?? .number(20)))) min" }
-    let sets = Today.num(JS.number(t["sets"] ?? .number(1)))
+    let sets = "\(History.setCount(t))"   // the sets it starts with: pairs for a timed per-side exercise
     if mode == "time" { return "\(sets) × \(History.fmtSec(t["sec"]))" }
     let w = JS.number(t["weight"])
     let load = w > 0 ? "\(Today.num(w)) \(unit) · " : ""
@@ -333,9 +374,17 @@ final class GymStore {
 
 /// Which document saves are done, and whether the latest one failed (written on the save queue, read on the main actor).
 final class SaveLedger: @unchecked Sendable {
+  /// The newest save done, whether it failed, and the newest that succeeded, read together.
+  struct Snapshot: Equatable { var newestDone = 0, failed = false, newestOK = 0 }
   private let lock = NSLock()
-  private var issued = 0, newestDone = 0, failed = false
+  private var issued = 0, s = Snapshot()
   func next() -> Int { lock.withLock { issued += 1; return issued } }
-  func done(_ n: Int, ok: Bool) { lock.withLock { if n >= newestDone { newestDone = n; failed = !ok } } }
-  var lastFailed: Bool { lock.withLock { failed } }
+  func done(_ n: Int, ok: Bool) {
+    lock.withLock {
+      if n >= s.newestDone { s.newestDone = n; s.failed = !ok }
+      if ok { s.newestOK = Swift.max(s.newestOK, n) }
+    }
+  }
+  var snapshot: Snapshot { lock.withLock { s } }
+  var lastFailed: Bool { snapshot.failed }
 }

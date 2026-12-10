@@ -48,7 +48,10 @@ public enum Live {
     withEntry(A, idx) { e in
       var sets = JS.arrayOf(e["sets"])
       guard i >= 0, i < sets.count else { return }
-      sets[i] = .object(WorkoutModel.setSideFieldMirrored(sets[i], side, field, v))
+      // The left's number follows onto the right only while the right still has the left's number (untouched): a
+      // right side typed first keeps its own. (The web follows whenever the right is not ticked.)
+      let untouched = sets[i]["sides"]["R"][field] == sets[i]["sides"]["L"][field]
+      sets[i] = .object(untouched ? WorkoutModel.setSideFieldMirrored(sets[i], side, field, v) : WorkoutModel.setSideField(sets[i], side, field, v))
       e["sets"] = .array(sets)
     }
   }
@@ -114,6 +117,24 @@ public enum Live {
     let (_, count) = History.setSpanAt(sets, i)
     if sets.count <= count { return nil }
     return withEntry(A, idx) { e in e["sets"] = .array(History.removeRowAt(sets, i)) }
+  }
+
+  /// Whether set `i` may be deleted: the rule removeSetAt applies (an exercise keeps one set; an L/R pair is one).
+  public static func canRemoveSet(_ A: Obj, _ idx: Int, _ i: Int) -> Bool { removeSetAt(A, idx, i) != nil }
+
+  /// What Finish can do with the session as it is, and how to put it.
+  public enum FinishChoice: Equatable, Sendable { case save, tickAll, dropUnfinished }
+  public struct FinishPrompt: Equatable, Sendable { public let title: String, message: String, choices: [FinishChoice] }
+  public static func finishPrompt(_ A: Obj) -> FinishPrompt {
+    let done = History.setsDone(.object(A)), total = History.setUnitsTotal(A["entries"])
+    if total == 0 { return FinishPrompt(title: "Save this workout?", message: "It has no sets.", choices: [.save]) }
+    if done == 0 { return FinishPrompt(title: "Nothing ticked yet", message: "Tick every set as done and save, or keep going.", choices: [.tickAll]) }
+    let open = total - done
+    if open > 0 {
+      return FinishPrompt(title: "\(Today.num(open)) \(open == 1 ? "set" : "sets") still open",
+                          message: "Tick the open sets as done, or leave them out of the saved workout.", choices: [.tickAll, .dropUnfinished])
+    }
+    return FinishPrompt(title: "Save workout?", message: "Every set is ticked.", choices: [.save])
   }
 
   /// A warm-up set at the end of the warm-ups, ramping toward the first work set.
@@ -233,6 +254,25 @@ public enum Live {
   // MARK: the current set (the workout screen's one panel)
 
   /// A set on the workout screen: entry, row, and the side of a per-side row.
+  /// How the workout list shows a set: `single`, weight and reps typed in its row; `sides`, a plain per-side strength
+  /// set, an L line and an R line each typed in place; `panel`, everything else (timed, cardio, drop sets, rest-pause),
+  /// one line that opens its editor. Read from the row itself, not the exercise's name.
+  /// `drops`: a drop set (not per side), typed in its row with a line per stage. A per-side set's drops (the same
+  /// number on each limb, as the editor adds them) are typed under each limb in `sides`.
+  public enum RowLayout: Sendable { case single, sides, drops, panel }
+  public static func rowLayout(_ cfg: JSON, _ row: JSON) -> RowLayout {
+    let plain = { (r: JSON?) in WorkoutModel.dropsOf(r).isEmpty && WorkoutModel.clustersOf(r).isEmpty }
+    guard History.modeOf(cfg) == "reps", WorkoutModel.clustersOf(row).isEmpty else { return .panel }
+    if WorkoutModel.isSideSet(row) {
+      let L = row["sides"]["L"], R = row["sides"]["R"]
+      let even = WorkoutModel.clustersOf(L).isEmpty && WorkoutModel.clustersOf(R).isEmpty && WorkoutModel.dropsOf(L).count == WorkoutModel.dropsOf(R).count
+      return even && WorkoutModel.dropsOf(row).isEmpty ? .sides : .panel
+    }
+    if WorkoutModel.isDropSet(row) { return .drops }
+    guard plain(row) else { return .panel }
+    return History.isPerSide(cfg) ? .panel : .single
+  }
+
   public struct Cursor: Equatable, Hashable, Sendable {
     public let idx: Int, i: Int
     public var side: String?
@@ -265,9 +305,77 @@ public enum Live {
     withEntry(A, idx) { e in e["sets"] = .array(fn(JS.arrayOf(e["sets"]))) }
   }
   /// "Make it a warm-up set" / "Count it as a working set" / "One more like this one" (the web's set menu).
-  public static func makeWarmup(_ A: Obj, _ idx: Int, _ i: Int) -> Obj { withRows(A, idx) { History.makeWarmupAt($0, i) } }
-  public static func makeWork(_ A: Obj, _ idx: Int, _ i: Int) -> Obj { withRows(A, idx) { History.makeWorkAt($0, i) } }
+  /// Only where setActions offers it, so no menu, old or new, can turn a timed set or the last working set into one.
+  public static func makeWarmup(_ A: Obj, _ idx: Int, _ i: Int) -> Obj {
+    setActions(A, idx, i).contains(.makeWarmup) ? withRows(A, idx) { History.makeWarmupAt($0, i) } : A
+  }
+  public static func makeWork(_ A: Obj, _ idx: Int, _ i: Int) -> Obj {
+    setActions(A, idx, i).contains(.makeWork) ? withRows(A, idx) { History.makeWorkAt($0, i) } : A
+  }
   public static func copySet(_ A: Obj, _ idx: Int, _ i: Int) -> Obj { withRows(A, idx) { History.copyRowAt($0, i) } }
+
+  /// What a set's number offers (Workout.jsx openSetMenu), for reps sets only: a working set becomes a warm-up while
+  /// another working set remains (and it is not a drop or rest-pause set); a warm-up counts as a working set again
+  /// (on a per-side exercise only a warm-up split by side); a working set that is not rest-pause gets one more drop.
+  /// Timed, cardio and timed L/R rows get none: converting them would lose their time.
+  public enum SetAction: Sendable, Equatable { case makeWarmup, makeWork, addDrop }
+  public static func setActions(_ A: Obj, _ idx: Int, _ i: Int) -> [SetAction] {
+    guard let e = entries(A).dropFirst(idx).first else { return [] }
+    let rows = JS.arrayOf(e["sets"]), cfg = e["target"]
+    guard i >= 0, i < rows.count, History.modeOf(cfg) == "reps", JS.isNullish(rows[i]["side"]) else { return [] }
+    let s = rows[i]
+    if WorkoutModel.isWarmupRow(s) { return !History.isPerSide(cfg) || WorkoutModel.isSideSet(s) ? [.makeWork] : [] }
+    var out: [SetAction] = []
+    if History.canBeWarmup(s) && rows.indices.contains(where: { $0 != i && !WorkoutModel.isWarmupRow(rows[$0]) }) { out.append(.makeWarmup) }
+    if !WorkoutModel.isRestPauseSet(s) { out.append(.addDrop) }
+    return out
+  }
+  /// One more drop on the set: from its last stage's load (else the set's), the planned percentage lighter (20% by
+  /// default), on the equipment's grid (Plates.dropGrid: the bells or plates you own, else the exercise's step), at
+  /// the set's reps. A per-side set drops each limb from its own load (WorkoutModel.addSideDrop).
+  public static func addDrop(_ A: Obj, _ idx: Int, _ i: Int, S: JSON?) -> Obj {
+    guard setActions(A, idx, i).contains(.addDrop) else { return A }
+    let e = entries(A)[idx]
+    var cfg = JS.objectOf(e["target"]); cfg["id"] = e["id"]
+    let pct: JSON? = cfg["intensifier"]?["type"] == .string("dropset") ? cfg["intensifier"]?["pct"] : nil
+    var step: JSON?, fn: ((Double) -> Double)?
+    switch Plates.dropGrid(S, .object(cfg)) { case .fn(let f): fn = f; case .step(let x): step = .num(x) }
+    return withRows(A, idx) { rows in
+      var r = rows
+      let row = rows[i]
+      if WorkoutModel.isSideSet(row) {
+        r[i] = .object(WorkoutModel.addSideDrop(row, pct, grid: step, gridFn: fn))
+      } else {
+        let base = WorkoutModel.dropsOf(row).last?["w"] ?? row["w"]
+        r[i] = .object(WorkoutModel.addDrop(row, .object(["w": .num(WorkoutModel.nextDropWeight(base, pct, grid: step, gridFn: fn)), "r": row["r"] ?? .num(0)])))
+      }
+      return r
+    }
+  }
+  /// One limb's drop stage: its weight or reps, the other limb untouched.
+  public static func setSideDropField(_ A: Obj, _ idx: Int, _ i: Int, _ side: String, _ k: Int, _ field: String, _ v: JSON?) -> Obj {
+    withRows(A, idx) { rows in
+      guard i >= 0, i < rows.count, WorkoutModel.isSideSet(rows[i]) else { return rows }
+      var r = rows; r[i] = .object(WorkoutModel.setSideDropAt(rows[i], side, k, [field: v ?? .null])); return r
+    }
+  }
+  /// One drop stage's weight or reps.
+  public static func setDropField(_ A: Obj, _ idx: Int, _ i: Int, _ k: Int, _ field: String, _ v: JSON?) -> Obj {
+    withRows(A, idx) { rows in
+      guard i >= 0, i < rows.count, let next = WorkoutModel.setDropAt(rows[i], k, [field: v ?? .null]) else { return rows }
+      var r = rows; r[i] = next; return r
+    }
+  }
+  /// A stage removed; the last one gone, the set is a normal set again.
+  public static func removeDropStage(_ A: Obj, _ idx: Int, _ i: Int, _ k: Int) -> Obj {
+    withRows(A, idx) { rows in
+      guard i >= 0, i < rows.count else { return rows }
+      if WorkoutModel.isSideSet(rows[i]) { var r = rows; r[i] = .object(WorkoutModel.removeSideDropAt(rows[i], k)); return r }   // both limbs, as they were added
+      var o = WorkoutModel.removeDropAt(rows[i], k)
+      if JS.arrayOf(o["drops"]).isEmpty { o["type"] = nil; o["drops"] = nil }
+      var r = rows; r[i] = .object(o); return r
+    }
+  }
 
   /// The exercise's note for this session, as typed; blank removes it (finish trims what is kept).
   public static func setNote(_ A: Obj, _ idx: Int, _ text: String) -> Obj {

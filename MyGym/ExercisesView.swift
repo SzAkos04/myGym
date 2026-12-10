@@ -163,13 +163,18 @@ struct ExerciseDetail: View {
       if let i = session, let entry {
         Section {
           if let plan = entry["target"]?["note"]?.string, !plan.isEmpty { Text(plan) }
+          // Why today's numbers are what they are (the progression's words), kept here off the workout's rows.
+          if let why = entry["plan"]["why"]?.array, let first = why.first?.string {
+            Text(WorkoutView.fill(first, why)).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("progression-why")
+          }
           if History.modeOf(WorkoutView.cfg(entry)) != "cardio" {
             Button("Add a warm-up set") { store.addWarmup(i) }.frame(minHeight: 44).accessibilityIdentifier("add-warmup-\(i)")
           }
           TextField("Note for this session", text: $note, axis: .vertical)
             .frame(minHeight: 44).accessibilityIdentifier("entry-note")
             .onAppear { note = entry["note"]?.string ?? "" }
-            .onDisappear { if note != (entry["note"]?.string ?? "") { store.setNote(i, note) } }
+            // Saved as it is typed, like every set: the app can be closed or killed with this page still open.
+            .onChange(of: note) { _, t in if t != (store.active.flatMap { JS.arrayOf($0["entries"]).dropFirst(i).first?["note"]?.string } ?? "") { store.setNote(i, t) } }
         } header: { Text("This workout") }
       }
       Section("About") {
@@ -181,8 +186,8 @@ struct ExerciseDetail: View {
       }
       if !history.isEmpty {
         Section("Your best") {
-          LabeledContent("Heaviest", value: "\(Labels.num(.num(history.map(\.top).max() ?? 0))) \(unit)")
-          if let best = history.compactMap(\.est).max() { LabeledContent("Estimated 1RM", value: "\(Labels.num(.num(best))) \(unit)") }
+          LabeledContent("Heaviest", value: "\(Labels.num(.num(history.map(\.top).max() ?? 0), locale: .current)) \(unit)")
+          if let best = history.compactMap(\.est).max() { LabeledContent("Estimated 1RM", value: "\(Labels.num(.num(best), locale: .current)) \(unit)") }
           LabeledContent("Sessions", value: "\(history.count)")
         }
         let points = history.reversed().compactMap { s -> (Date, Double)? in
@@ -200,7 +205,7 @@ struct ExerciseDetail: View {
             // One element, not one per point: each point was a target a few points wide (the hit-region audit).
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Estimated one-rep max over time")
-            .accessibilityValue("from \(Labels.num(.num(points.first?.1 ?? 0))) to \(Labels.num(.num(points.last?.1 ?? 0))) \(unit)")
+            .accessibilityValue("from \(Labels.num(.num(points.first?.1 ?? 0), locale: .current)) to \(Labels.num(.num(points.last?.1 ?? 0), locale: .current)) \(unit)")
           }
         }
         Section("History") {

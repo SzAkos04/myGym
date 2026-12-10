@@ -52,9 +52,10 @@ public enum Sync {
   /// A change to the loop, as a command (Plan): "save" (ids, label), "choose" (train in a loop), "fixedWeek",
   /// "newPass" (start over; `active` is the session running on this phone, which counts for it), "stop".
   public static func rotationOp(_ action: String, ids: [JSON]? = nil, label: JSON? = nil, today: String, now: Double,
-                                newId: String? = nil, active: JSON? = nil) -> JSON {
+                                newId: String? = nil, active: JSON? = nil, adopt: Bool = false) -> JSON {
     var o: Obj = ["kind": .string("rotation"), "action": .string(action), "today": .string(today), "now": .num(now)]
     o["ids"] = ids.map(JSON.array); o["label"] = label; o["newId"] = newId.map(JSON.string); o["active"] = active
+    if adopt { o["adopt"] = .bool(true) }
     return .object(o)
   }
 
@@ -115,12 +116,19 @@ public enum Sync {
         continue
       case "rotation":
         let today = JS.string(op["today"]), now = JS.number(op["now"])
+        // A coach's pass is never this app's to change by an ordinary edit: only a save marked as the adoption the
+        // user confirmed takes it. The check is here, on every replay, so an edit queued before a coach's new week
+        // arrived does not overwrite it either.
+        let external = Rotation.ownership(.object(out)) == .external
         switch op["action"]?.string {
-        case "save": out = Rotation.saveRotation(out, ids: JS.arrayOf(op["ids"]), label: op["label"] ?? .string(""), today: today, now: now, newId: JS.string(op["newId"]))
-        case "choose": out = Rotation.chooseRotation(out, today: today, now: now).0
+        case "save" where !external || op["adopt"] == .bool(true):
+          out = Rotation.saveRotation(out, ids: JS.arrayOf(op["ids"]), label: op["label"] ?? .string(""), today: today, now: now, newId: JS.string(op["newId"]))
+        case "choose": if external { out["scheduleMode"] = .string("rotation") } else { out = Rotation.chooseRotation(out, today: today, now: now).0 }
         case "fixedWeek": out = Rotation.chooseFixedWeek(out, today: today)
-        case "stop": out = Rotation.stopPass(out, today: today)
-        case "newPass":
+        case "stop" where !external: out = Rotation.stopPass(out, today: today)
+        case "empty" where !external: out = Rotation.emptyLoop(out, today: today)
+        case "discard": out = Rotation.discardRecovery(out)
+        case "newPass" where !external:
           // the session running on the phone counts for the new pass; the copy keeps its own running session
           let kept = out["active"]
           if let a = op["active"] { out["active"] = a }

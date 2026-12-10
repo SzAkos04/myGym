@@ -9,13 +9,14 @@ public enum Labels {
   public static func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
 
   /// `fmtNum`: rounded to one decimal (two with `decimals: 2`), thousands grouped: 1,234.5.
-  public static func num(_ v: JSON?, decimals: Int = 1) -> String {
+  /// `locale`: a number shown beside localized ones (History's volume), in the phone's decimal mark.
+  public static func num(_ v: JSON?, decimals: Int = 1, locale: Locale = Locale(identifier: "en_US")) -> String {
     let p = decimals == 2 ? 100.0 : 10.0
     let x = JS.round(JS.number(v) * p) / p
     if x.isNaN { return "NaN" }
     if x.isInfinite { return x > 0 ? "∞" : "-∞" }
     let f = NumberFormatter()
-    f.locale = Locale(identifier: "en_US")
+    f.locale = locale
     f.numberStyle = .decimal
     f.maximumFractionDigits = decimals
     f.roundingMode = .halfEven

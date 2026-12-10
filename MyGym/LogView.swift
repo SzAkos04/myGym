@@ -56,10 +56,10 @@ private struct WorkoutCardLink: View {
 /// set of that workout (not last time's: that is the live workout's Previous).
 private struct WorkoutCard: View {
   @Environment(GymStore.self) private var store
+  @Environment(\.dynamicTypeSize) private var dynamicType
   let w: JSON
   var body: some View {
-    let start = JS.number(w["start"]), end = JS.number(w["end"])
-    let mins = end > start ? Int(((end - start) / 60000).rounded()) : 0
+    let mins = History.durationMins(w)
     let prs = JS.arrayOf(w["prs"]).count
     let lines = Stats.cardLines(w, S: store.S, locale: .current)
     VStack(alignment: .leading, spacing: 6) {
@@ -69,26 +69,45 @@ private struct WorkoutCard: View {
       }
       HStack(spacing: 16) {
         if mins > 0 { Label("\(mins)m", systemImage: "clock.fill") }
-        if JS.number(w["vol"]) > 0 { Label(Stats.volumeText(JS.number(w["vol"]), unit: store.doc.unit), systemImage: "scalemass.fill") }
+        if JS.number(w["vol"]) > 0 { Label(Stats.volumeText(JS.number(w["vol"]), unit: store.doc.unit, locale: .current), systemImage: "scalemass.fill") }
         if prs > 0 { Label("\(prs) \(prs == 1 ? "PR" : "PRs")", systemImage: "trophy.fill") }
       }
       .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
       if !lines.isEmpty {
-        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
-          GridRow {
-            Text("Exercise").font(.subheadline.weight(.semibold))
-            Text("Best Set").font(.subheadline.weight(.semibold))
-          }
-          ForEach(lines, id: \.id) { l in
-            GridRow {
-              Text("\(l.sets) × \(Today.exerciseName(l.id))").lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-              Text(l.best ?? "—").monospacedDigit().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        if dynamicType.isAccessibilitySize {
+          // At the largest sizes each exercise takes the width, its best set under it.
+          VStack(alignment: .leading, spacing: 8) {
+            ForEach(lines, id: \.id) { l in
+              VStack(alignment: .leading, spacing: 0) {
+                Text("\(l.sets) × \(Today.exerciseName(l.id))")
+                Text("Best: \(l.best ?? "—")").monospacedDigit()
+              }
+              .font(.subheadline).foregroundStyle(.secondary)
+              .accessibilityElement(children: .combine)
             }
-            .font(.subheadline).foregroundStyle(.secondary)
-            .accessibilityElement(children: .combine)
           }
+          .padding(.top, 4)
+        } else {
+          // Best Set as wide as its longest value (never cut); the exercise names take the rest, on two lines if
+          // needed, so names that start alike stay told apart.
+          Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+            GridRow {
+              Text("Exercise").font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
+              Text("Best Set").font(.subheadline.weight(.semibold))
+            }
+            ForEach(lines, id: \.id) { l in
+              GridRow(alignment: .firstTextBaseline) {
+                Text("\(l.sets) × \(Today.exerciseName(l.id))").lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                Text(l.best ?? "—").monospacedDigit().lineLimit(1).fixedSize()
+                  .accessibilityIdentifier("best-\(JS.string(l.id))")
+              }
+              .font(.subheadline).foregroundStyle(.secondary)
+              .accessibilityElement(children: .combine)
+            }
+          }
+          .padding(.top, 4)
         }
-        .padding(.top, 4)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -212,7 +231,7 @@ private struct StrengthRow: View {
       VStack(alignment: .leading, spacing: 2) {
         Text(Today.exerciseName(id))
         if let best = h.compactMap(\.est).max() {
-          Text("est. 1RM \(Labels.num(.num(best))) \(store.doc.unit)").font(.subheadline).foregroundStyle(.secondary)
+          Text("est. 1RM \(Labels.num(.num(best), locale: .current)) \(store.doc.unit)").font(.subheadline).foregroundStyle(.secondary)
         }
       }
       Spacer()
@@ -247,10 +266,17 @@ private struct WorkoutDetail: View {
         ForEach(Array(JS.arrayOf(w["entries"]).enumerated()), id: \.offset) { _, e in
           Section(Today.exerciseName(e["id"])) {
             let cfg: JSON = { var c = JS.objectOf(e["target"]); c["id"] = e["id"]; return .object(c) }()
-            ForEach(Array(JS.arrayOf(e["sets"]).enumerated()), id: \.offset) { k, s in
+            let sets = JS.arrayOf(e["sets"])
+            ForEach(Array(sets.enumerated()), id: \.offset) { k, s in
+              // Numbered as the live workout numbers them: warm-ups W, work sets from 1, a timed L/R pair one set.
+              let n = WorkoutModel.setNumber(sets, k)
               HStack {
-                Text(WorkoutModel.isWarmupRow(s) ? "W" : "\(k + 1)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
-                Text(Labels.setLabel(e["id"], s, cfg, speedUnit: Labels.speedUnitOf(store.S))).monospacedDigit()
+                Text(n.hasPrefix("W") ? "W" : n).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
+                  .accessibilityLabel(n.hasPrefix("W") ? "Warm-up \(n.dropFirst())" : "Set \(n)")
+                  .accessibilityIdentifier("detail-set-\(k)")
+                // The recorded numbers as logged (102.25 stays 102.25), written like the card's Best Set and Previous.
+                Text(History.previousText(s, cfg, unit: store.doc.unit, speedUnit: Labels.speedUnitOf(store.S), locale: .current, effort: true)).monospacedDigit()
+                  .accessibilityIdentifier("detail-line-\(k)")
                   .foregroundStyle(WorkoutModel.hasCompletedWork(s) ? .primary : .secondary)
               }
             }

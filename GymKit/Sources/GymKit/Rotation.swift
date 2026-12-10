@@ -146,6 +146,48 @@ public enum Rotation {
   public static func scheduleModeOf(_ S: JSON?) -> String { queueOf(S) != nil || S["scheduleMode"] == .string("rotation") ? "rotation" : "week" }
   public static func queueRecovery(_ S: JSON?) -> Bool { !JS.isNullish(S["queue"]) && queueOf(S) == nil }
 
+  /// Whose the live pass is (Plan.jsx `managed` / `external`): this app's when its rotationId is the saved loop's,
+  /// a coach's (or another app's) otherwise. Only adoption, said so, makes a coach's pass this app's.
+  public enum Ownership: Sendable, Equatable { case none, managed, external }
+  public static func ownership(_ S: JSON?) -> Ownership {
+    guard let q = queueOf(S) else { return .none }
+    return JS.truthy(S["rotation"]) && q["rotationId"] == S["rotation"]["id"] ? .managed : .external
+  }
+  /// What Plan lists: the live pass when there is one (its order and states are the truth), else the saved loop.
+  public static func loopIds(_ S: JSON?) -> [JSON] { queueOf(S).map(ids) ?? rotationIds(S) }
+  /// Adopting a coach's pass overwrites a different loop of your own: the confirmation says so.
+  public static func adoptionReplacesOwn(_ S: JSON?) -> Bool {
+    let own = JS.arrayOf(S["rotation"]["sequence"])
+    return !own.isEmpty && own != loopIds(S)
+  }
+  /// The last routine taken out: the pass stops, the loop is kept empty, Cyclic stays chosen (Plan.jsx setSeq([])).
+  public static func emptyLoop(_ s: Obj, today: String) -> Obj {
+    var o = stopPass(s, today: today)
+    if case .object(var r)? = o["rotation"] { r["sequence"] = .array([]); o["rotation"] = .object(r) }
+    o["scheduleMode"] = .string("rotation")
+    return o
+  }
+  /// "Discard it": a queue that cannot be read goes, and with it Cyclic (no pass would be left to show).
+  public static func discardRecovery(_ s: Obj) -> Obj {
+    guard queueRecovery(.object(s)) else { return s }
+    var o = s
+    o["queue"] = .null; o["scheduleMode"] = .string("week")
+    return o
+  }
+
+  /// The round's status line (QueueRow.jsx): complete, waiting for its first day, the next session (today when the
+  /// today row offers it), or the soonest pinned one.
+  public enum RoundStatus: Sendable, Equatable { case complete, waiting(String), today(String), next(String), pinned(String, String) }
+  public static func roundStatus(_ S: JSON?, _ today: String) -> RoundStatus? {
+    guard let v = queueView(S, today) else { return nil }
+    if v.complete { return .complete }
+    if v.waiting { return .waiting(v.startsOn) }
+    if let next = v.items.first(where: { $0.state == "next" }) {
+      return effectiveRoutineIds(S, today, today: today).contains(next.id) ? .today(next.name) : .next(next.name)
+    }
+    return v.items.filter { $0.state == "pinned" }.min { ($0.on ?? "") < ($1.on ?? "") }.map { .pinned($0.name, $0.on ?? "") }
+  }
+
   /// The loop's routines that still exist, once each.
   public static func rotationIds(_ S: JSON?) -> [JSON] {
     dedupe(JS.arrayOf(S["rotation"]["sequence"])).filter { exists(S, $0) }

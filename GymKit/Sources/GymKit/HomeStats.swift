@@ -59,10 +59,9 @@ extension Today {
 
   /// "52 min · 22 sets" for a finished workout: minutes only when it has a start and an end at least half a minute apart, working sets only.
   public static func sessionLine(_ w: JSON?) -> String {
-    let start = JS.number(w["start"]), end = JS.number(w["end"])
     let sets = History.workSetsDone(w)
     let setText = "\(num(sets)) \(sets == 1 ? "set" : "sets")"
-    let mins = end > start ? Int(((end - start) / 60000).rounded()) : 0
+    let mins = History.durationMins(w)
     return mins > 0 ? "\(mins) min · \(setText)" : setText
   }
 

@@ -58,7 +58,7 @@ import Testing
     s.start([.string("A")])
     #expect(s.active?["bw"] == .null)
     s.finish(.tickAll)
-    let url = try #require(s.backupFile())
+    let url = try s.backupFile()
     let out = try GymDocument(data: Data(contentsOf: url)).raw
     for k in ["weighIn", "showWeightCard", "targetW", "bodyweight", "someFieldTheAppDoesNotKnow"] {
       #expect(out[k] == legacy[k], "\(k) comes back as it went in")

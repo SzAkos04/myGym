@@ -43,6 +43,17 @@ struct PrimaryButton: ButtonStyle {
   }
 }
 
+/// The second button of a screen: full width, the accent on a quiet fill.
+struct SecondaryButton: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.headline)
+      .frame(maxWidth: .infinity, minHeight: 44)
+      .foregroundStyle(Theme.accent)
+      .background(Theme.accent.opacity(configuration.isPressed ? 0.25 : 0.14), in: RoundedRectangle(cornerRadius: 12))
+  }
+}
+
 struct RootView: View {
   @Environment(GymStore.self) private var store
   @Environment(\.scenePhase) private var phase
@@ -58,6 +69,8 @@ struct RootView: View {
         }
       }
     }
+    // Hidden, the running workout is a bar over the tab bar on every tab and pushed screen: a tap opens it again.
+    .modifier(RunningBar(active: workoutShown ? nil : store.active) { workoutShown = true })
     .fullScreenCover(isPresented: $workoutShown) {
       NavigationStack { WorkoutView(shown: $workoutShown) }.environment(store).tint(.primary)
     }
@@ -87,6 +100,41 @@ struct RootView: View {
   }
 }
 
+/// The running workout, hidden: its name and how long it has run (from its saved start), the whole bar one tap to open it.
+private struct RunningBar: ViewModifier {
+  let active: Obj?
+  let open: () -> Void
+
+  func body(content: Content) -> some View {
+    if #available(iOS 26.1, *) {
+      content.tabViewBottomAccessory(isEnabled: active != nil) { bar }
+    } else {
+      // iOS 26.0 has no switch for it: the accessory stays, empty between workouts.
+      content.tabViewBottomAccessory { bar }
+    }
+  }
+
+  @ViewBuilder private var bar: some View {
+    if let a = active {
+      let started = Date(timeIntervalSince1970: JS.number(a["start"]) / 1000)
+      TimelineView(.periodic(from: .now, by: 1)) { ctx in
+        let ran = History.fmtSec(.num(Swift.max(0, ctx.date.timeIntervalSince(started))))
+        Button(action: open) {
+          VStack(spacing: 1) {
+            Text(JS.string(a["name"]).isEmpty ? "Workout" : JS.string(a["name"])).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text(ran).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(JS.string(a["name"])), \(ran)")
+        .accessibilityHint("Opens the workout")
+        .accessibilityIdentifier("resume")
+      }
+    }
+  }
+}
+
 /// "Rest over" on the lock screen: a local notification at the rest's end, replaced whenever the rest changes. iOS
 /// shows it only when the app is not in front (in front, the panel counts down).
 enum RestAlert {
@@ -94,7 +142,7 @@ enum RestAlert {
   static func schedule(_ rest: GymStore.Rest?) {
     let center = UNUserNotificationCenter.current()
     center.removePendingNotificationRequests(withIdentifiers: [id])
-    guard let rest, rest.ends > .now else { return }
+    guard let rest, rest.left(at: .now) > 0 else { return }
     center.requestAuthorization(options: [.alert, .sound]) { ok, _ in
       guard ok else { return }
       let c = UNMutableNotificationContent()
@@ -102,7 +150,7 @@ enum RestAlert {
       c.body = "Next set."
       c.sound = .default
       c.interruptionLevel = .timeSensitive
-      let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, rest.ends.timeIntervalSinceNow), repeats: false)
+      let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, rest.left(at: .now)), repeats: false)  // the panel's clock
       center.add(UNNotificationRequest(identifier: id, content: c, trigger: trigger))
     }
   }
