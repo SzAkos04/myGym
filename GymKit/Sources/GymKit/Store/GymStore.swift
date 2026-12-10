@@ -290,7 +290,7 @@ final class GymStore {
   /// Finish and save: records, the workout appended, the confirmed weights raised, the session closed; with
   /// `updateRoutines`, the structure it changed written back to its routines. A second call finds no session and
   /// does nothing, so a double tap saves once.
-  func finish(_ mode: Live.FinishMode = .asLogged, updateRoutines: Bool = false) {
+  func finish(_ mode: Live.FinishMode = .asLogged, updateRoutines: Set<String> = []) {
     let raw = doc.raw
     let now = Date().timeIntervalSince1970 * 1000
     guard let f = Live.finish(raw, now: now, mode: mode, updateRoutines: updateRoutines) else { return }

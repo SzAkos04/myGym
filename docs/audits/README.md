@@ -19,3 +19,6 @@
 | [015 · Replay and effort verification](015-2026-12-10-replay-and-effort.md) | main, 038d561e + local changes | Two replay overwrites and warm-up effort loss reproduced. |
 | [016 · Finish options](016-2026-12-10-finish-options.md) | main, 038d561e + local changes | Finish as logged and optional source routine update requested. |
 | [015 · Finish: as logged, update the routine, discard](015-2026-12-10-finish-flow.md) | main, f6ffa000 + round 7 | Finish is a sheet: as logged (open sets kept, counted for nothing), an optional structure-only routine update, Discard with one confirmation. 209 GymKit tests; the Finish UI tests and the local-API pairing test pass. |
+| [017 · Finish verification](017-2026-12-10-finish-verification.md) | main c69f3728 | Preview crash, combined selection and the three replay/effort findings open. |
+| [018 · Combined iOS handoff](018-2026-12-10-navigation-preview-and-status.md) | main c69f3728 | Template preview, set badges, tabs, connection indicator and all five 017 fixes. |
+| [019 · Template preview, set chips, four tabs, connection cloud](019-2026-12-10-preview-tabs-cloud.md) | main c69f3728 + round 8 | 018 implemented with the five 017 fixes. 220 GymKit tests; all 30 affected UI tests pass; unsigned Release build succeeds. iOS 26.0 not checked (no runtime). |

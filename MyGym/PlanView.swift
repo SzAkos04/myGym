@@ -12,7 +12,10 @@ struct PlanView: View {
   @State private var opened: String?
   @State private var editingLoop = false
   @State private var confirmWeek = false
-  @State private var confirmAdopt = false
+  /// The coach's pass as it was when "Use this rotation" was tapped (Sync.passIdentity): what the confirmation adopts.
+  @State private var adopting: JSON?
+  /// It changed before the confirmation: nothing was adopted.
+  @State private var passChanged = false
 
   static let dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
@@ -38,7 +41,7 @@ struct PlanView: View {
       if Rotation.queueRecovery(store.S) {
         Section {
           Text("This rotation couldn’t be read. Another device may have written it.").font(.subheadline).foregroundStyle(.secondary)
-          Button("Discard it", role: .destructive) { store.apply([op("discard")]) }.frame(minHeight: 44).accessibilityIdentifier("discard-queue")
+          Button("Discard it", role: .destructive) { store.apply([op("discard", pass: store.doc.raw["queue"])]) }.frame(minHeight: 44).accessibilityIdentifier("discard-queue")
         }
       }
       if mode == "rotation" { loop(owner) } else { week(Plan.order(store.S)) }
@@ -63,12 +66,22 @@ struct PlanView: View {
     .listStyle(.plain)
     .environment(\.editMode, .constant(editingLoop && owner != .external ? .active : .inactive))
     .modifier(PlanChrome(day: $day, newRoutine: $newRoutine, deleting: $deleting, opened: $opened))
+    .alert("The coach's week changed", isPresented: $passChanged) {
+      Button("OK", role: .cancel) {}
+    } message: { Text("A newer week arrived while you were deciding, so nothing was adopted. Look at it and choose again.") }
     .alert("Back to a fixed week?", isPresented: $confirmWeek) {
       Button("Use Fixed Week") { store.apply([op("fixedWeek")]) }
       Button("Cancel", role: .cancel) {}
     } message: { Text("The loop stops. Your weekdays stay as they are, and the loop is saved for later.") }
-    .alert("Use this rotation?", isPresented: $confirmAdopt) {
-      Button("Use this rotation") { store.apply([op("save", ids: Rotation.loopIds(store.S), label: .string(""), adopt: true)]) }
+    .alert("Use this rotation?", isPresented: Binding(get: { adopting != nil }, set: { if !$0 { adopting = nil } })) {
+      // The pass shown when "Use this rotation" was tapped: a newer week arriving meanwhile is not adopted by it.
+      Button("Use this rotation") {
+        if let shown = adopting {
+          store.apply([op("save", ids: JS.arrayOf(shown["ids"]), label: .string(""), adopt: true, pass: shown)])
+          if Rotation.ownership(store.S) == .external { passChanged = true }
+        }
+        adopting = nil
+      }
         .accessibilityIdentifier("adopt-confirm")
       Button("Cancel", role: .cancel) {}
     } message: {
@@ -78,8 +91,8 @@ struct PlanView: View {
   }
 
   /// One rotation operation, replayed here and queued for the server (Sync.rotationOp).
-  private func op(_ action: String, ids: [JSON]? = nil, label: JSON? = nil, adopt: Bool = false) -> JSON {
-    Sync.rotationOp(action, ids: ids, label: label, today: Dates.todayISO(), now: Date().timeIntervalSince1970 * 1000, newId: Plan.uid(), adopt: adopt)
+  private func op(_ action: String, ids: [JSON]? = nil, label: JSON? = nil, adopt: Bool = false, pass: JSON? = nil) -> JSON {
+    Sync.rotationOp(action, ids: ids, label: label, today: Dates.todayISO(), now: Date().timeIntervalSince1970 * 1000, newId: Plan.uid(), adopt: adopt, pass: pass)
   }
 
   /// Weekly or cyclic. Leaving a running loop asks first (its progress goes; the loop and the weekdays stay).
@@ -189,7 +202,7 @@ struct PlanView: View {
     }
     Section {
       if external {
-        Button("Use this rotation") { confirmAdopt = true }.foregroundStyle(Theme.accent).frame(minHeight: 44).accessibilityIdentifier("adopt")
+        Button("Use this rotation") { adopting = Sync.passIdentity(store.S) }.foregroundStyle(Theme.accent).frame(minHeight: 44).accessibilityIdentifier("adopt")
       } else if v != nil {
         // Throws this round away and starts the saved loop again today.
         Button("Start the loop over") { store.apply([op("newPass")]) }.foregroundStyle(Theme.accent).frame(minHeight: 44).accessibilityIdentifier("loop-restart")

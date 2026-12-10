@@ -52,11 +52,27 @@ public enum Sync {
   /// A change to the loop, as a command (Plan): "save" (ids, label), "choose" (train in a loop), "fixedWeek",
   /// "newPass" (start over; `active` is the session running on this phone, which counts for it), "stop".
   public static func rotationOp(_ action: String, ids: [JSON]? = nil, label: JSON? = nil, today: String, now: Double,
-                                newId: String? = nil, active: JSON? = nil, adopt: Bool = false) -> JSON {
+                                newId: String? = nil, active: JSON? = nil, adopt: Bool = false, pass: JSON? = nil) -> JSON {
     var o: Obj = ["kind": .string("rotation"), "action": .string(action), "today": .string(today), "now": .num(now)]
     o["ids"] = ids.map(JSON.array); o["label"] = label; o["newId"] = newId.map(JSON.string); o["active"] = active
     if adopt { o["adopt"] = .bool(true) }
+    // The queue the user was shown: an adoption takes only that pass, a discard only that unreadable queue.
+    o["pass"] = pass
     return .object(o)
+  }
+
+  /// What names a pass for an adoption: whose it is, when it began, its sessions (the document's own values).
+  public static func passIdentity(_ S: JSON?) -> JSON? {
+    guard let q = Rotation.queueOf(S) else { return nil }
+    return .object(["rotationId": q["rotationId"] ?? .null, "since": q["since"] ?? .null, "ids": q["ids"] ?? .array([])])
+  }
+
+  /// An adoption applies to the pass it was confirmed for. One from before passes were named (no `pass`) takes the
+  /// current pass only when it has the same sessions it adopted.
+  static func adoptsCurrentPass(_ op: JSON, _ doc: Obj) -> Bool {
+    guard op["adopt"] == .bool(true) else { return false }
+    if let p = op["pass"], p != .null { return p == passIdentity(.object(doc)) }
+    return JS.arrayOf(op["ids"]) == Rotation.loopIds(.object(doc))
   }
 
   /// The key an entry of `list` is known by, as the server's removal records know it.
@@ -122,8 +138,14 @@ public enum Sync {
         // user confirmed takes it. The check is here, on every replay, so an edit queued before a coach's new week
         // arrived does not overwrite it either.
         let external = Rotation.ownership(.object(out)) == .external
+        // A queue that cannot be read is kept for the user to look at: nothing replaces, stops or restarts it, and
+        // only a discard made for that very queue takes it away.
+        if Rotation.queueRecovery(.object(out)) {
+          if op["action"] == .string("discard"), let shown = op["pass"], shown != .null, shown == out["queue"] { out = Rotation.discardRecovery(out) }
+          continue
+        }
         switch op["action"]?.string {
-        case "save" where !external || op["adopt"] == .bool(true):
+        case "save" where !external || adoptsCurrentPass(op, out):
           out = Rotation.saveRotation(out, ids: JS.arrayOf(op["ids"]), label: op["label"] ?? .string(""), today: today, now: now, newId: JS.string(op["newId"]))
         case "choose": if external { out["scheduleMode"] = .string("rotation") } else { out = Rotation.chooseRotation(out, today: today, now: now).0 }
         case "fixedWeek": out = Rotation.chooseFixedWeek(out, today: today)

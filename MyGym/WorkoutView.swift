@@ -15,7 +15,7 @@ struct WorkoutView: View {
   @State private var confirmDiscard = false
   /// What the Finish sheet chose, done once it has gone (a save opens the summary, Discard its confirmation).
   @State private var pending: Pending?
-  enum Pending: Equatable { case finish(Live.FinishMode, update: Bool), discard }
+  enum Pending: Equatable { case finish(Live.FinishMode, update: Set<String>), discard }
 
   var body: some View {
     Group {
@@ -299,11 +299,19 @@ private struct SetLine: View {
   let canDelete: Bool
   let pick: () -> Void
 
-  /// The Set column is a 44-point target (its number's menu), the chip filling it like the weight and reps cells (a
-  /// smaller chip leaves page colour inside the control's frame, which the contrast audit measures as the text's).
+  /// The Set column is a 44-point target (its number's menu, the whole cell); what shows is a smaller, softly rounded
+  /// chip in its middle, so the number weighs no more than the weight and reps beside it.
   static let numberWidth: CGFloat = 44, cellWidth: CGFloat = 64, tickWidth: CGFloat = 44, gap: CGFloat = 8
+  static let chip = CGSize(width: 32, height: 28)
   static func actionName(_ a: Live.SetAction) -> String {
     switch a { case .makeWarmup: "Make warm-up"; case .makeWork: "Count as working set"; case .addDrop: "Add drop" }
+  }
+
+  /// A set with effort logged (RIR, RPE, failure) loses it as a warm-up: asked first, the row untouched on Cancel.
+  @State private var losing: [String]?
+  private func makeWarmup() {
+    let lost = History.effortLostAsWarmup(row)
+    if lost.isEmpty { store.makeWarmup(idx, i) } else { losing = lost }
   }
 
   private var badgeCell: some View { badge }
@@ -311,10 +319,12 @@ private struct SetLine: View {
   /// The set's number on its chip: W1, W2 for warm-ups.
   private var badge: some View {
     let warm = WorkoutModel.isWarmupRow(row)
-    return Text(number).font(.subheadline.weight(.bold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+    return Text(number).font(.subheadline.weight(.semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
       .foregroundStyle(warm ? Theme.accent : .primary)
+      .padding(.horizontal, 4)
+      .frame(minWidth: Self.chip.width, maxWidth: Self.numberWidth - 4, minHeight: Self.chip.height)
+      .background(warm ? Theme.accent.opacity(0.14) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
       .frame(width: Self.numberWidth, height: 44)
-      .background(warm ? Theme.accent.opacity(0.18) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 7))
   }
 
   /// The number, one tap to what this set can do (Live.setActions, the web's set menu): make it a warm-up while
@@ -334,7 +344,7 @@ private struct SetLine: View {
             ForEach(actions, id: \.self) { a in
               Button(Self.actionName(a), systemImage: a == .addDrop ? "arrow.down.right" : a == .makeWarmup ? "sunrise" : "dumbbell") {
                 switch a {
-                case .makeWarmup: store.makeWarmup(idx, i)
+                case .makeWarmup: makeWarmup()
                 case .makeWork: store.makeWork(idx, i)
                 case .addDrop: store.addDrop(idx, i)
                 }
@@ -497,12 +507,18 @@ private struct SetLine: View {
       if canDelete { Button("Delete", role: .destructive) { store.removeSet(idx, i) }.accessibilityIdentifier("delete-set-\(idx)-\(i)") }
       Button("Copy") { store.copySet(idx, i) }.tint(.gray)
     }
+    .alert("Make it a warm-up?", isPresented: Binding(get: { losing != nil }, set: { if !$0 { losing = nil } })) {
+      Button("Make warm-up", role: .destructive) { store.makeWarmup(idx, i); losing = nil }.accessibilityIdentifier("warmup-confirm")
+      Button("Cancel", role: .cancel) { losing = nil }
+    } message: {
+      Text("Warm-ups carry no effort: \((losing ?? []).joined(separator: ", ")) will be removed, and stay removed if you count it as a working set again.")
+    }
     .contextMenu {
       Button("Copy set") { store.copySet(idx, i) }
       // The same actions as the number's menu (Live.setActions): never a timed set or the last working set.
       let actions = Live.setActions(store.active ?? [:], idx, i)
       if actions.contains(.makeWork) { Button("Count as working set") { store.makeWork(idx, i) } }
-      if actions.contains(.makeWarmup) { Button("Make warm-up") { store.makeWarmup(idx, i) } }
+      if actions.contains(.makeWarmup) { Button("Make warm-up") { makeWarmup() } }
       if actions.contains(.addDrop) { Button("Add drop") { store.addDrop(idx, i) } }
       if canDelete { Button("Delete set", role: .destructive) { store.removeSet(idx, i) } }
     }
@@ -795,7 +811,8 @@ private struct FinishSheet: View {
   let prompt: Live.FinishPrompt
   let preview: RoutineUpdate.Preview
   let choose: (WorkoutView.Pending?) -> Void
-  @State private var update = false
+  /// The routines chosen for an update, by id: each its own switch, all off to begin with.
+  @State private var update: Set<String> = []
 
   private static func label(_ c: Live.FinishChoice) -> String {
     switch c {
@@ -826,18 +843,21 @@ private struct FinishSheet: View {
       List {
         if !preview.changes.isEmpty {
           Section {
-            Toggle(isOn: $update) { Text("Update \(preview.changes.map(\.name).joined(separator: " and "))") }
-              .accessibilityIdentifier("finish-update")
+            // One switch per routine the workout changed, its changes under it.
             ForEach(Array(preview.changes.enumerated()), id: \.offset) { k, c in
+              let rid = JS.string(c.rid)
+              Toggle(isOn: Binding(get: { update.contains(rid) }, set: { if $0 { update.insert(rid) } else { update.remove(rid) } })) {
+                Text("Update \(c.name)")
+              }
+              .accessibilityIdentifier(preview.changes.count == 1 ? "finish-update" : "finish-update-\(k)")
               VStack(alignment: .leading, spacing: 4) {
-                if preview.changes.count > 1 { Text(c.name).font(.subheadline.weight(.semibold)) }
                 ForEach(c.lines, id: \.self) { Text($0).font(.subheadline).foregroundStyle(.secondary) }
               }
               .accessibilityElement(children: .combine)
               .accessibilityIdentifier("finish-preview-\(k)")
             }
-          } header: { Text("Routine") } footer: {
-            Text(update ? "Only these changes go into the routine; weights, reps and ticks stay in this workout." : "Off: the routine stays as it is.")
+          } header: { Text(preview.changes.count == 1 ? "Routine" : "Routines") } footer: {
+            Text(update.isEmpty ? "Off: the routines stay as they are." : "Only the changes of the routines switched on go in; weights, reps and ticks stay in this workout.")
           }
         }
         if !preview.stale.isEmpty {

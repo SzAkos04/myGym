@@ -96,6 +96,7 @@ struct RootView: View {
     case .today: TodayView(workoutShown: $workoutShown)
     case .log: LogView()
     case .plan: PlanView()
+    case .settings: SettingsView()
     }
   }
 }

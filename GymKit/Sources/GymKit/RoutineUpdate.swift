@@ -60,12 +60,16 @@ public enum RoutineUpdate {
       // Its entries in session order; an added exercise belongs to the routine only when the session has just one.
       let mine = entries.filter { $0["rid"] == rid || (ids.count == 1 && !JS.truthy($0["rid"])) }
       var after: [JSON] = [], lines: [String] = [], kept: [Int] = []
+      var unreadable = false
       for e in mine {
         let u = units(JS.arrayOf(e["sets"]))
-        if let src = e["src"], src != .null, case let k = Int(JS.number(src["k"])), k >= 0, k < before.count {
+        if let src = e["src"], src != .null {
+          // A stamp is ours, but the document can say anything: three whole numbers in range, or no update at all.
+          guard let k = count(src["k"], below: before.count), let work = count(src["work"], below: History.maxRows + 1),
+                let warm = count(src["warm"], below: History.maxRows + 1) else { unreadable = true; break }
           kept.append(k)
           var item = JS.objectOf(before[k])
-          let dWork = u.work - Int(JS.number(src["work"])), dWarm = u.warm - Int(JS.number(src["warm"]))
+          let dWork = u.work - work, dWarm = u.warm - warm
           var parts: [String] = []
           if dWork != 0 {
             let was = History.setCount(before[k])
@@ -74,8 +78,8 @@ public enum RoutineUpdate {
             parts.append("\(was) → \(to) sets")
           }
           if dWarm != 0 {
-            let r = JS.round(JS.number(before[k]["warmupSets"]))
-            let was = r.isNaN ? 0 : Int(r)
+            // From what the session started with (a stored 8 starts five), never the stored number.
+            let was = History.warmupCount(before[k])
             let to = Swift.max(0, Swift.min(History.maxPlannedWarmups, was + dWarm))
             item["warmupSets"] = .num(Double(to))
             parts.append("\(was) → \(to) warm-ups")
@@ -91,6 +95,7 @@ public enum RoutineUpdate {
           after.append(.object(item))
         }
       }
+      if unreadable { continue }
       for k in before.indices where !kept.contains(k) { lines.append("− \(Today.exerciseName(before[k]["id"]))") }
       if kept != kept.sorted() { lines.append("New order: " + after.map { Today.exerciseName($0["id"]) }.joined(separator: ", ")) }
       guard !lines.isEmpty else { continue }
@@ -98,6 +103,12 @@ public enum RoutineUpdate {
       changes.append(Change(rid: rid, name: name, lines: lines, before: before, after: after))
     }
     return Preview(changes: changes, stale: stale)
+  }
+
+  /// A whole number from 0 to below `n`, or nil (NaN, 1e100, 2.5, a string).
+  static func count(_ v: JSON?, below n: Int) -> Int? {
+    guard case .number(let d)? = v, d.isFinite, d >= 0, d < Double(n), d == d.rounded() else { return nil }
+    return Int(d)
   }
 
   public struct Applied: Sendable { public let rid: JSON; public let op: JSON }

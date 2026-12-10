@@ -15,7 +15,7 @@ import Testing
   }
 
   @Test func threePlaces() {
-    #expect(AppTab.allCases.map(\.title) == ["History", "Workout", "Plan"])
+    #expect(AppTab.allCases.map(\.title) == ["Workout", "History", "Plan", "Settings"])
     #expect(Set(AppTab.allCases.map(\.symbol)).count == AppTab.allCases.count)
   }
 }

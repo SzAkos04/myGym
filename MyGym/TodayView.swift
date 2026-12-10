@@ -6,11 +6,7 @@ struct TodayView: View {
   @Environment(GymStore.self) private var store
   @Binding var workoutShown: Bool
   @State private var importing = false
-  @State private var importError: String?
-  /// A backup picked over data already here: replaced only after "Replace".
-  @State private var replacing: Data?
   @State private var showSync = false
-  @State private var showSettings = false
   @State private var starting: JSON?
   /// Today's exercises, one by one with their numbers: folded away until "Show exercises".
   @State private var showAll = false
@@ -136,7 +132,8 @@ struct TodayView: View {
               ForEach(Array(store.routines.enumerated()), id: \.offset) { _, r in
                 Button { starting = r } label: { TemplateCard(routine: r, last: Stats.lastPerformed(store.S, r["id"] ?? .null)) }
                   .buttonStyle(.plain)
-                  .accessibilityLabel("Start \(JS.string(r["name"]))")
+                  .accessibilityLabel(JS.string(r["name"]))
+                  .accessibilityHint("Shows the workout before it starts")
                   .accessibilityIdentifier("start-\(JS.string(r["id"]))")
                   .contextMenu { Button("Edit template", systemImage: "pencil") { opened = JS.string(r["id"]) } }
               }
@@ -165,7 +162,6 @@ struct TodayView: View {
     // sync redraws the screen at once (it shows "Syncing…"), which cancelled the request it had just sent.
     .refreshable { await Task { await store.syncNow() }.value }
     .sheet(isPresented: $showSync) { SyncView() }
-    .sheet(isPresented: $showSettings) { SettingsView(importBackup: { showSettings = false; importing = true }) }
     .accessibilityIdentifier("screen.home")
     .navigationTitle("Start Workout")
     .navigationBarTitleDisplayMode(.inline)   // a compact heading: Start or Resume right under it
@@ -182,34 +178,20 @@ struct TodayView: View {
     }
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
-        Button("Settings") { showSettings = true }.accessibilityIdentifier("menu-settings")
+        SyncCloudButton()
+      }
+      .sharedBackgroundVisibility(.hidden)
+    }
+    // A template's preview: what Start builds, nothing started or changed until Start.
+    .sheet(isPresented: Binding(get: { starting != nil }, set: { if !$0 { starting = nil } })) {
+      if let r = starting {
+        TemplatePreview(routine: r,
+                        start: { start([r["id"] ?? .null]); starting = nil },
+                        resume: { starting = nil; workoutShown = true },
+                        edit: { starting = nil; opened = JS.string(r["id"]) })
       }
     }
-    .confirmationDialog(starting.map { "Start \(JS.string($0["name"]))?" } ?? "", isPresented: Binding(get: { starting != nil }, set: { if !$0 { starting = nil } }), titleVisibility: .visible) {
-      Button("Start") { if let r = starting { start([r["id"] ?? .null]) }; starting = nil }.accessibilityIdentifier("confirm-start")
-    }
-    .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-      guard case .success(let url) = result else { return }
-      let ok = url.startAccessingSecurityScopedResource()
-      defer { if ok { url.stopAccessingSecurityScopedResource() } }
-      // Read once; the store checks it is a backup before anything is asked, and the same bytes go in on Replace.
-      let data: Data
-      do { data = try Data(contentsOf: url) } catch { importError = "The file could not be read: \(error.localizedDescription)"; return }
-      do { try store.importBackup(data) }
-      catch GymStore.ProfileError.notEmpty { replacing = data }
-      catch GymStore.ProfileError.paired { importError = "This phone syncs with your server: import the backup in the web app instead." }
-      catch GymStore.ProfileError.running { importError = "Finish or discard the running workout first." }
-      catch { importError = "That file is not a myGym backup. Use Settings → Export backup (JSON) in the web app." }
-    }
-    .confirmationDialog("Replace this phone's data?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }), titleVisibility: .visible) {
-      Button("Replace with the backup", role: .destructive) {
-        if let d = replacing { do { try store.importBackup(d, replace: true) } catch { importError = "The backup could not be put in: \(error.localizedDescription)" } }
-        replacing = nil
-      }
-    } message: { Text("Every workout and routine on this phone is replaced by the backup's.") }
-    .alert("Could not import", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
-      Button("OK") { importError = nil }
-    } message: { Text(importError ?? "") }
+    .modifier(BackupImport(importing: $importing))
   }
 
   /// "Thursday 10 December", in English like the rest of the UI (the phone's region would make it "December 9., Wednesday").
@@ -221,6 +203,58 @@ struct TodayView: View {
 
   private func routine(_ id: JSON) -> JSON? { store.routines.first { $0["id"] == id } }
   private func start(_ ids: [JSON]) { store.start(ids); workoutShown = true }
+}
+
+/// A template before it starts: its exercises in the order the workout runs them, each with its warm-ups, working
+/// sets and target as Start builds them (Today.routinePreview). Start sits under the list; a running workout is
+/// protected (Resume instead). Opening and closing it changes nothing.
+private struct TemplatePreview: View {
+  @Environment(GymStore.self) private var store
+  @Environment(\.dismiss) private var dismiss
+  let routine: JSON
+  let start: () -> Void, resume: () -> Void, edit: () -> Void
+  /// One Start per preview: a second tap while the first is opening the workout does nothing.
+  @State private var started = false
+
+  var body: some View {
+    let items = Today.routinePreview(store.S, routine["id"] ?? .null, unit: store.doc.unit)
+    NavigationStack {
+      List {
+        if items.isEmpty { Text("No exercises yet.").foregroundStyle(.secondary) }
+        ForEach(Array(items.enumerated()), id: \.offset) { k, it in
+          VStack(alignment: .leading, spacing: 2) {
+            Text(it.name).font(.body.weight(.semibold))
+            Text(it.line).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+          }
+          .frame(minHeight: 44, alignment: .leading)
+          .accessibilityElement(children: .combine)
+          .accessibilityIdentifier("preview-row-\(k)")
+        }
+      }
+      .listStyle(.plain)
+      .navigationTitle(JS.string(routine["name"]))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("preview-cancel") }
+        ToolbarItem(placement: .primaryAction) { Button("Edit") { edit() }.accessibilityIdentifier("preview-edit") }
+      }
+      .safeAreaInset(edge: .bottom) {
+        VStack(spacing: 6) {
+          if let a = store.active {
+            Text("\(JS.string(a["name"]).isEmpty ? "A workout" : JS.string(a["name"])) is running. Finish or discard it to start this one.")
+              .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Button("Resume workout") { resume() }.buttonStyle(PrimaryButton()).accessibilityIdentifier("preview-resume")
+          } else {
+            Button("Start Workout") { guard !started else { return }; started = true; start() }
+              .buttonStyle(PrimaryButton()).disabled(started).accessibilityIdentifier("confirm-start")
+          }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(.bar)
+      }
+    }
+    .accessibilityIdentifier("template-preview")
+  }
 }
 
 /// A routine as a card: its name, the first exercises, and the day it was last done.
@@ -323,5 +357,41 @@ private struct RoundRow: View {
     case .pinned(let n, let d)?: "Next: \(n) · \(TodayView.shortDay(d))"
     case nil: ""
     }
+  }
+}
+
+/// Import a backup: the file picker, "Replace this phone's data?" over data already here, and why it could not be put
+/// in. On the screen that offers it (Settings, Home's Get started), so nothing waits on another screen closing.
+struct BackupImport: ViewModifier {
+  @Environment(GymStore.self) private var store
+  @Binding var importing: Bool
+  @State private var importError: String?
+  /// A backup picked over data already here: replaced only after "Replace".
+  @State private var replacing: Data?
+
+  func body(content: Content) -> some View {
+    content
+      .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+        guard case .success(let url) = result else { return }
+        let ok = url.startAccessingSecurityScopedResource()
+        defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        // Read once; the store checks it is a backup before anything is asked, and the same bytes go in on Replace.
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch { importError = "The file could not be read: \(error.localizedDescription)"; return }
+        do { try store.importBackup(data) }
+        catch GymStore.ProfileError.notEmpty { replacing = data }
+        catch GymStore.ProfileError.paired { importError = "This phone syncs with your server: import the backup in the web app instead." }
+        catch GymStore.ProfileError.running { importError = "Finish or discard the running workout first." }
+        catch { importError = "That file is not a myGym backup. Use Settings → Export backup (JSON) in the web app." }
+      }
+      .confirmationDialog("Replace this phone's data?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }), titleVisibility: .visible) {
+        Button("Replace with the backup", role: .destructive) {
+          if let d = replacing { do { try store.importBackup(d, replace: true) } catch { importError = "The backup could not be put in: \(error.localizedDescription)" } }
+          replacing = nil
+        }
+      } message: { Text("Every workout and routine on this phone is replaced by the backup's.") }
+      .alert("Could not import", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
+        Button("OK") { importError = nil }
+      } message: { Text(importError ?? "") }
   }
 }

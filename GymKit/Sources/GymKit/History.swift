@@ -418,14 +418,20 @@ public enum History {
   /// `options`: rid, preferLast, useTarget, planReps, step (a number, or the owned dumbbells as an array).
   public static func buildSets(_ S: JSON?, _ cfg: JSON?, _ options: Obj = [:]) -> [JSON] {
     let rows = buildWorkSets(S, cfg, options)
-    let r = JS.round(JS.number(cfg["warmupSets"]))
-    let warm = Swift.max(0, Swift.min(Double(maxPlannedWarmups), r.isNaN || r == 0 ? 0 : r))
+    let warm = warmupCount(cfg)
     if warm == 0 { return rows }
     let mode = modeOf(cfg)
     var out = rows
     let floor = barFloor(S, cfg["id"])
-    for _ in 0..<Int(warm) { out = insertWarmupRow(out, mode, cfg, step: options["step"], floor: .num(floor)) }
+    for _ in 0..<warm { out = insertWarmupRow(out, mode, cfg, step: options["step"], floor: .num(floor)) }
     return out
+  }
+
+  /// The warm-ups a planned exercise starts with: its rounded count, 0 for nonsense, at most maxPlannedWarmups (a
+  /// stored 8 starts five; 1e100 too). Read without converting the stored number first, so nothing traps.
+  public static func warmupCount(_ cfg: JSON?) -> Int {
+    let r = JS.round(JS.number(cfg["warmupSets"]))
+    return r.isNaN || r <= 0 ? 0 : Int(Swift.min(Double(maxPlannedWarmups), r))
   }
 
   /// The lightest warm-up a lift can have: its bar, 0 for anything without one.
@@ -782,6 +788,23 @@ public enum History {
     }
     if !JS.isNullish(src["at"]) { warm["at"] = src["at"] }
     return placeRow(rows, i, .object(warm))
+  }
+
+  /// What making `row` a warm-up throws away (warm-ups carry no effort): "RIR 0", "RPE 9", "failure", per side "L RIR 1".
+  /// Empty: nothing is lost and no question is needed. Converting back does not bring it back.
+  public static func effortLostAsWarmup(_ row: JSON) -> [String] {
+    func num(_ v: JSON?) -> String? { v.flatMap { JS.isNullish($0) ? nil : Today.num(JS.number($0)) } }
+    var out: [String] = []
+    if let v = num(row["rir"]) { out.append("RIR \(v)") }
+    if let v = num(row["rpe"]) { out.append("RPE \(v)") }
+    if row["failure"] == .bool(true) { out.append("failure") }
+    if WorkoutModel.isSideSet(row) {
+      for side in ["L", "R"] {
+        if let v = num(row["sides"][side]["rir"]) { out.append("\(side) RIR \(v)") }
+        if let v = num(row["sides"][side]["rpe"]) { out.append("\(side) RPE \(v)") }
+      }
+    }
+    return out
   }
 
   /// "Count it as a working set": the first work set.

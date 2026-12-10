@@ -53,3 +53,32 @@ public enum Today {
     return n.prefix(1).uppercased() + n.dropFirst()
   }
 }
+
+extension Today {
+  /// One exercise of a template's preview: as starting it builds it (Session.buildCombinedEntries, the order it runs
+  /// in, a timed L/R pair one set), its warm-ups, working sets and target.
+  public struct PreviewItem: Equatable, Sendable {
+    public let name: String, warm: Int, work: Int, target: String
+    public var line: String {
+      let w = warm > 0 ? Labels.count(warm, "warm-up", "warm-ups") + " · " : ""
+      return "\(w)\(Labels.count(work, "set", "sets"))\(target.isEmpty ? "" : " × \(target)")"
+    }
+  }
+  public static func routinePreview(_ S: JSON, _ rid: JSON, unit: String) -> [PreviewItem] {
+    Session.buildCombinedEntries(S, .array([rid])).entries.map { e in
+      let rows = JS.arrayOf(e["sets"])
+      let u = RoutineUpdate.units(rows)
+      let t = e["target"]
+      let first = rows.first { !WorkoutModel.isWarmupRow($0) }
+      let target: String
+      switch History.modeOf(t) {
+      case "cardio": target = "\(num(JS.number(t["min"] ?? .number(20)))) min"
+      case "time": target = History.fmtSec(t["sec"]) + (first?["side"] != nil && first?["side"] != .null ? " each side" : "")
+      default:
+        let w = JS.number(t["weight"]), r = JS.number(t["reps"])
+        target = (r.isFinite && r > 0 ? "\(num(r))" : "") + (w > 0 ? " @ \(num(w)) \(unit)" : "")
+      }
+      return PreviewItem(name: exerciseName(e["id"]), warm: u.warm, work: u.work, target: target)
+    }
+  }
+}

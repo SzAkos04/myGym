@@ -195,12 +195,12 @@ public enum Live {
 
   /// The session saved: records found, the workout appended with its volume, the confirmed weights raised,
   /// the session closed. sheets.jsx doFinishWorkout (a live session; backfill comes with the History screen).
-  /// `updateRoutines`: the structure this session changed written back to its routines (RoutineUpdate), read from
+  /// `updateRoutines`: the routines (by id) whose structure this session changed is written back (RoutineUpdate), read from
   /// the session as it was before `mode` ticked or dropped anything. Nil when no session is running, so a second
   /// tap saves nothing twice.
-  public static func finish(_ S: Obj, now: Double, mode: FinishMode = .asLogged, updateRoutines: Bool = false) -> Finished? {
+  public static func finish(_ S: Obj, now: Double, mode: FinishMode = .asLogged, updateRoutines: Set<String> = []) -> Finished? {
     guard case .object(let raw)? = S["active"] else { return nil }
-    let changes = updateRoutines ? RoutineUpdate.preview(.object(S), raw).changes : []
+    let changes = updateRoutines.isEmpty ? [] : RoutineUpdate.preview(.object(S), raw).changes.filter { updateRoutines.contains(JS.string($0.rid)) }
     let A = mode == .tickAll ? markAllSetsDone(raw) : mode == .dropUnfinished ? dropUnfinished(raw) : raw
     let st: JSON = .object(S)
     var prs: [JSON] = [], e1prs: [Obj] = []

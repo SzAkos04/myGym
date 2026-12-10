@@ -556,8 +556,60 @@ import Testing
     #expect(Rotation.queueRecovery(.object(bad)) && Rotation.ownership(.object(bad)) == .none)
     #expect(Rotation.loopIds(.object(bad)) == [Self.A, Self.P])
     #expect(Sync.replay([Sync.rotationOp("choose", today: today, now: t0)], onto: bad)["queue"] == bad["queue"])
-    let gone = Sync.replay([Sync.rotationOp("discard", today: today, now: t0)], onto: bad)
+    let gone = Sync.replay([Sync.rotationOp("discard", today: today, now: t0, pass: bad["queue"])], onto: bad)
     #expect(gone["queue"] == .null && gone["scheduleMode"] == .string("week") && gone["rotation"] == bad["rotation"])
+  }
+
+  // MARK: 017 — an adoption takes the pass it was confirmed for; an unreadable queue waits for its own discard
+
+  /// The coach's C/P shown and confirmed; a newer A/C arrives before the adoption is replayed. A/C, its pin and the
+  /// saved loop stay. Replayed twice onto C/P it adopts once. One from before passes were named takes only a pass with
+  /// the sessions it adopted.
+  @Test func e3_anAdoptionTakesOnlyThePassThatWasConfirmed() {
+    let t0 = Self.morning, today = Self.iso(t0)
+    let s = Self.external(saved: true, t0: t0)
+    let shown = Sync.passIdentity(.object(s))
+    let adopt = Sync.rotationOp("save", ids: [Self.C, Self.P], label: .string(""), today: today, now: t0 + 60_000, newId: "x", adopt: true, pass: shown)
+    var newer = s
+    newer["queue"] = .object(["ids": .array([Self.A, Self.C]), "since": .num(t0 + 30_000), "startsOn": .string(today), "label": .string("Coach W2"), "rotationId": .string("coach")])
+    newer["dayPlan"] = .object([Self.iso(t0 + Self.day): Self.A])
+    let after = Sync.replay([adopt], onto: newer)
+    #expect(after["queue"] == newer["queue"] && after["dayPlan"] == newer["dayPlan"] && after["rotation"] == newer["rotation"])
+    #expect(Rotation.ownership(.object(after)) == .external)
+    // The coach re-sent the same sessions as a new week: a different pass, not adopted either.
+    var resent = s; var q = JS.objectOf(s["queue"]); q["since"] = .num(t0 + 30_000); resent["queue"] = .object(q)
+    #expect(Sync.replay([adopt], onto: resent) == resent)
+    // The pass it was made for: adopted, and a retry changes nothing more.
+    let once = Sync.replay([adopt], onto: s)
+    #expect(Rotation.ownership(.object(once)) == .managed && once["dayPlan"] == s["dayPlan"])
+    #expect(Sync.replay([adopt, adopt], onto: s) == once && Sync.replay([adopt], onto: once) == once)
+    // Legacy, no pass named: the same sessions are adopted, other ones are not.
+    let legacy = Sync.rotationOp("save", ids: [Self.C, Self.P], label: .string(""), today: today, now: t0 + 60_000, newId: "x", adopt: true)
+    #expect(Rotation.ownership(.object(Sync.replay([legacy], onto: s))) == .managed)
+    #expect(Sync.replay([legacy], onto: newer) == newer)
+  }
+
+  /// Ids stored as the string "C,B": no save, restart, stop, empty, choice or week takes the queue; a discard made
+  /// for another queue (or for none) neither. Workouts still replay; the discard made for this queue removes it.
+  @Test func e3_anUnreadableQueueIsKeptUntilItsOwnDiscard() {
+    let t0 = Self.morning, today = Self.iso(t0)
+    var bad = Self.abc(); bad["queue"] = .object(["ids": .string("C,B"), "label": .string("Coach")]); bad["scheduleMode"] = .string("rotation")
+    bad["rotation"] = .object(["id": .string("mine"), "sequence": .array([Self.A, Self.P]), "label": .string("")])
+    let ops = [Sync.rotationOp("save", ids: [Self.A, Self.P], label: .string(""), today: today, now: t0 - 86_400_000, newId: "mine"),
+               Sync.rotationOp("save", ids: [Self.C], label: .string(""), today: today, now: t0, newId: "x", adopt: true),
+               Sync.rotationOp("newPass", today: today, now: t0), Sync.rotationOp("stop", today: today, now: t0),
+               Sync.rotationOp("empty", today: today, now: t0), Sync.rotationOp("choose", today: today, now: t0),
+               Sync.rotationOp("fixedWeek", today: today, now: t0), Sync.rotationOp("discard", today: today, now: t0),
+               Sync.rotationOp("discard", today: today, now: t0, pass: .object(["ids": .string("A,B")]))]
+    for op in ops {
+      let after = Sync.replay([op], onto: bad)
+      #expect(after["queue"] == bad["queue"] && after["rotation"] == bad["rotation"] && after["scheduleMode"] == bad["scheduleMode"], "\(op["action"]!)")
+    }
+    let w: Obj = ["id": .string("w9"), "d": .string(today), "start": .num(t0), "end": .num(t0 + 3_600_000), "entries": .array([])]
+    let withWorkout = Sync.replay(ops + [Sync.finishedOp(workout: w, exWeightsBefore: [:], exWeightsAfter: [:])], onto: bad)
+    #expect(JS.arrayOf(withWorkout["workouts"]).count == JS.arrayOf(bad["workouts"]).count + 1 && withWorkout["queue"] == bad["queue"])
+    let gone = Sync.replay([Sync.rotationOp("discard", today: today, now: t0, pass: bad["queue"])], onto: bad)
+    #expect(gone["queue"] == .null && gone["rotation"] == bad["rotation"])
   }
 
   // MARK: 013 — a round on Home: what is next, how far, the boundary

@@ -143,7 +143,7 @@ final class MyGymUITests: XCTestCase {
 
   /// 13. Demo mode: the Sync screen has no pairing form at all.
   func testDemoModeHasNoPairing() {
-    el("menu-settings").tap()
+    tab("Settings")
     el("settings-sync").tap()
     XCTAssertTrue(shows(el("sync-demo")))
     XCTAssertFalse(el("pair-connect").exists)
@@ -271,7 +271,7 @@ final class MyGymUITests: XCTestCase {
     app.terminate()
     app.launchEnvironment = ["MYGYM_DATA_DIR": freshDataDir(), "MYGYM_SEED": "demo"]
     app.launch()
-    el("menu-settings").tap()
+    tab("Settings")
     el("settings-sync").tap()
     try connect(web)
     let alert = app.alerts.firstMatch
@@ -279,7 +279,9 @@ final class MyGymUITests: XCTestCase {
     XCTAssertTrue(alert.label.contains("workouts the server does not"), alert.label)
     alert.buttons["Leave them out"].tap()
     XCTAssertTrue(shows(el("sync-status"), 10))
-    el("sync-done").tap()
+    app.navigationBars.buttons.firstMatch.tap()          // Sync is pushed from the Settings tab
+    XCTAssertTrue(shows(el("screen.settings")))
+    tab("Workout")
     XCTAssertTrue(shows(el("start-r-only-server"), 5), "the server's profile")
     XCTAssertEqual(((try web.state["workouts"] as? [Any]) ?? []).count, 0, "nothing was uploaded")
   }
@@ -296,7 +298,7 @@ final class MyGymUITests: XCTestCase {
     app.terminate()
     app.launchEnvironment = ["MYGYM_DATA_DIR": dir, "MYGYM_SEED": "demo"]
     app.launch()
-    el("menu-settings").tap()
+    tab("Settings")
     el("settings-sync").tap()
     try connect(web)
     XCTAssertTrue(shows(app.alerts.firstMatch, 10))
@@ -304,7 +306,7 @@ final class MyGymUITests: XCTestCase {
     app.launch()
     XCTAssertTrue(shows(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'start-'")).firstMatch), "the phone's own routines are still there")
     XCTAssertFalse(el("start-r-only-server").exists, "nothing of the server's was taken")
-    el("menu-settings").tap()
+    tab("Settings")
     XCTAssertTrue(shows(el("settings-sync")))
     XCTAssertTrue(el("settings-sync").label.hasPrefix("Connect to your server"), "not paired: \(el("settings-sync").label)")
     el("settings-sync").tap()
@@ -414,14 +416,14 @@ final class MyGymUITests: XCTestCase {
 
   /// Settings: the default rest, stepped, stays.
   func testSettingsTheDefaultRest() {
-    el("menu-settings").tap()
+    tab("Settings")
     let rest = app.textFields["rest-default"]
     XCTAssertTrue(shows(rest))
     let before = Double(rest.value as? String ?? "") ?? 0
     el("rest-default-plus").tap()
     XCTAssertEqual(Double(app.textFields["rest-default"].value as? String ?? ""), before + 15)
-    el("settings-done").tap()
-    el("menu-settings").tap()
+    tab("Workout")
+    tab("Settings")
     XCTAssertEqual(Double(app.textFields["rest-default"].value as? String ?? ""), before + 15)
   }
 
@@ -457,8 +459,8 @@ final class MyGymUITests: XCTestCase {
     el("open-calendar").tap(); XCTAssertTrue(shows(el("screen.calendar"))); try audit("Calendar"); el("calendar-close").tap()
     app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workout-'")).firstMatch.tap()
     XCTAssertTrue(shows(el("delete-workout"))); try audit("Workout page")
-    tab("Workout"); try audit("Start Workout"); el("menu-settings").tap()
-    XCTAssertTrue(shows(el("settings-done"))); try audit("Settings")
+    tab("Workout"); try audit("Start Workout"); tab("Settings")
+    XCTAssertTrue(shows(el("screen.settings"))); try audit("Settings")
     XCTAssertEqual(found, [], found.joined(separator: "\n"))
   }
 
@@ -658,7 +660,7 @@ final class MyGymUITests: XCTestCase {
   }
   private func startRoutine(_ name: String) {
     tab("Workout")
-    let b = app.buttons.matching(NSPredicate(format: "label == %@", "Start \(name)")).firstMatch
+    let b = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'start-' AND label == %@", name)).firstMatch
     for _ in 0..<4 where !(b.exists && b.isHittable) { app.swipeUp() }
     XCTAssertTrue(shows(b), "Start \(name)")
     b.tap()
@@ -926,7 +928,7 @@ final class MyGymUITests: XCTestCase {
   func testOpeningSettingsDoesNotExport() {
     let dir = launchWithPullToday()
     let export = URL(fileURLWithPath: dir).appendingPathComponent("export").path
-    el("menu-settings").tap()
+    tab("Settings")
     XCTAssertTrue(shows(el("settings-export")))
     XCTAssertFalse(FileManager.default.fileExists(atPath: export), "no export file from opening Settings")
     el("settings-export").tap()
@@ -1147,11 +1149,9 @@ final class MyGymUITests: XCTestCase {
     XCTAssertTrue(app.navigationBars.firstMatch.identifier.isEmpty || name.contains(app.navigationBars.firstMatch.identifier) || app.navigationBars.firstMatch.identifier.contains(name), "\(name) vs \(app.navigationBars.firstMatch.identifier)")
     app.navigationBars.buttons.firstMatch.tap()
     tab("Workout"); XCTAssertTrue(shows(el("screen.home")))
-    el("menu-settings").tap(); XCTAssertTrue(shows(el("settings-done")))
-    let bar = app.tabBars.firstMatch.frame
-    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: bar.midX * 0.33, dy: bar.midY)).tap()   // where History is
-    XCTAssertTrue(el("settings-done").exists, "the sheet stays: the bar behind it takes no tap")
-    el("settings-done").tap()
+    // Settings is a tab: its own screen, and back on Workout as it was.
+    tab("Settings"); XCTAssertTrue(shows(el("screen.settings"))); XCTAssertTrue(app.tabBars.buttons["Settings"].isSelected)
+    tab("Workout")
     XCTAssertTrue(shows(el("screen.home"))); XCTAssertTrue(app.tabBars.buttons["Workout"].isSelected)
     tab("Plan")
     let open = el("open-exercises")
@@ -1316,12 +1316,13 @@ final class MyGymUITests: XCTestCase {
     XCTAssertEqual(el("workout-name").label, name, "the same workout")
     el("hide-workout").tap()
     XCTAssertTrue(shows(el("routine-ex-0")), "back on the same tab and screen")
-    // A sheet keeps its taps: the bar is under it.
+    // On Settings too: one tap back into the workout, and back on Settings after.
+    tab("Settings")
+    XCTAssertTrue(shows(el("screen.settings"))); XCTAssertTrue(el("resume").isHittable, "on Settings")
+    shot("bar · Settings")
+    el("resume").tap(); XCTAssertTrue(shows(el("screen.workout")))
+    el("hide-workout").tap(); XCTAssertTrue(shows(el("screen.settings")))
     tab("Workout")
-    el("menu-settings").tap()
-    XCTAssertTrue(shows(app.navigationBars["Settings"]))
-    XCTAssertFalse(el("resume").isHittable, "the sheet covers the bar")
-    app.swipeDown(velocity: .fast)
     XCTAssertTrue(shows(el("resume")))
     // Background and back: the same clock.
     let ran = barSeconds()
@@ -1498,7 +1499,7 @@ final class MyGymUITests: XCTestCase {
           snap("workout detail"); app.navigationBars.buttons.firstMatch.tap()
         }
         tab("Workout")
-        if go(el("menu-settings"), "settings") { snap("settings"); app.swipeUp(); snap("settings, more"); if el("settings-done").exists { el("settings-done").tap() } }
+        if go(app.tabBars.buttons["Settings"], "settings") { snap("settings"); app.swipeUp(); snap("settings, more"); tab("Workout") }
         if go(el("start-today"), "workout") {
           XCTAssertTrue(shows(el("screen.workout"))); snap("workout")
           let w = app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH 'w-'")).firstMatch
@@ -1791,6 +1792,227 @@ final class MyGymUITests: XCTestCase {
     XCTAssertTrue(shows(el("prev-0-0-R")))
     XCTAssertTrue(el("prev-0-0-L").label.hasPrefix("20 kg × 8 ↘"), el("prev-0-0-L").label)
     XCTAssertEqual(el("prev-0-0-R").label, "17.5 kg × 6 ↘ 12.5×6")
+  }
+
+  // MARK: 018 — the template preview, four tabs, the connection cloud, effort kept from a silent loss
+
+  private var templateCard: XCUIElement {
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'start-' AND identifier != 'start-today'")).firstMatch
+  }
+  private func noActive(_ d: [String: Any]) -> Bool { d["active"] == nil || d["active"] is NSNull }
+
+  /// A template card opens its preview: the exercises in order with their sets, Start under the list. Cancel and Edit
+  /// start nothing and change nothing; Start, tapped twice, opens one workout of that routine.
+  func testATemplatePreviewStartsNothingUntilStart() {
+    let dir = launchWithPullToday()
+    let before = stateDoc(dir)
+    let card = templateCard
+    XCTAssertTrue(shows(card))
+    let rid = String(card.identifier.dropFirst("start-".count))
+    card.tap()
+    XCTAssertTrue(shows(el("template-preview")))
+    XCTAssertTrue(el("preview-row-0").exists && el("preview-row-1").exists)
+    XCTAssertTrue(el("preview-row-0").label.contains("set"), el("preview-row-0").label)
+    XCTAssertTrue(el("confirm-start").isHittable, "Start under the list")
+    shot("Template preview")
+    app.swipeUp()
+    XCTAssertTrue(el("confirm-start").isHittable, "still there after scrolling")
+    el("preview-cancel").tap()
+    XCTAssertTrue(el("template-preview").waitForNonExistence(timeout: 3))
+    XCTAssertFalse(el("resume").exists, "no workout")
+    XCTAssertTrue(noActive(stateDoc(dir)))
+    XCTAssertEqual(stateDoc(dir)["routines"] as? NSArray, before["routines"] as? NSArray)
+    // Edit opens the template, nothing starts.
+    card.tap(); XCTAssertTrue(shows(el("preview-edit"))); el("preview-edit").tap()
+    XCTAssertTrue(shows(el("routine-ex-0")))
+    XCTAssertTrue(noActive(stateDoc(dir)))
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(shows(card))
+    // Start, twice in a row: one workout, of that routine.
+    card.tap(); XCTAssertTrue(shows(el("confirm-start")))
+    el("confirm-start").doubleTap()
+    XCTAssertTrue(shows(el("screen.workout")))
+    let doc = waitForDisk(dir) { ($0["active"] as? [String: Any]) != nil }
+    XCTAssertEqual((doc["active"] as? [String: Any])?["routineIds"] as? [String], [rid])
+    XCTAssertEqual((doc["workouts"] as? [Any])?.count, (before["workouts"] as? [Any])?.count, "nothing saved")
+    el("hide-workout").tap()
+    XCTAssertTrue(shows(el("resume")))
+    XCTAssertFalse(templateCard.exists, "a running workout is protected: no template to start over it")
+  }
+
+  /// The tab strip and its buttons, measured apart from the bar above it.
+  private struct TabGeometry: Equatable { let strip: CGRect; let centers: [CGPoint] }
+  /// Hide, once the workout page has settled: a tap during its slide-in is lost.
+  private func hideWorkout() {
+    for _ in 0..<3 where el("screen.workout").exists {
+      _ = el("hide-workout").waitForExistence(timeout: 2)
+      el("hide-workout").tap()
+      _ = el("screen.workout").waitForNonExistence(timeout: 2)
+    }
+    XCTAssertFalse(el("screen.workout").exists, "hidden")
+  }
+  private func tabGeometry() -> TabGeometry {
+    let buttons = app.tabBars.buttons.allElementsBoundByIndex
+    return TabGeometry(strip: app.tabBars.firstMatch.frame, centers: buttons.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
+  }
+
+  /// Workout | History | Plan | Settings, Workout selected on launch. A minimized workout adds only the row above the
+  /// strip: the strip and every tab's centre stay where they were (History, top of the list, idle and minimized). The
+  /// row opens the workout from each tab and comes back to that tab; after Discard it is gone with no empty strip.
+  func testTheTabsStayPutWithAMinimizedWorkout() {
+    _ = launchWithPullToday()
+    XCTAssertEqual(app.tabBars.buttons.allElementsBoundByIndex.map(\.label), ["Workout", "History", "Plan", "Settings"])
+    XCTAssertTrue(app.tabBars.buttons["Workout"].isSelected, "Workout on launch")
+    tab("History"); XCTAssertTrue(shows(el("screen.history")))
+    let idle = tabGeometry()
+    shot("Tabs · idle · History")
+    tab("Workout"); el("start-today").tap(); XCTAssertTrue(shows(el("screen.workout"))); hideWorkout()   // not an empty one: that opens the exercise picker first
+    tab("History"); XCTAssertTrue(shows(el("resume")))
+    let mini = tabGeometry()
+    shot("Tabs · minimized · History")
+    print("GEOMETRY idle strip \(idle.strip) centers \(idle.centers)")
+    print("GEOMETRY minimized strip \(mini.strip) centers \(mini.centers) accessory \(el("resume").frame)")
+    XCTAssertEqual(mini.centers.count, 4)
+    for (a, b) in zip(idle.centers, mini.centers) { XCTAssertEqual(a.x, b.x, accuracy: 0.5); XCTAssertEqual(a.y, b.y, accuracy: 0.5) }
+    let lowestTop = app.tabBars.buttons.allElementsBoundByIndex.map(\.frame.minY).min() ?? 0
+    XCTAssertLessThanOrEqual(el("resume").frame.maxY, lowestTop + 1, "the workout row is above the tabs, not in them")
+    XCTAssertTrue(el("resume").label.contains(":"), "name and elapsed time: \(el("resume").label)")
+    for t in ["Workout", "History", "Plan", "Settings"] {
+      tab(t)
+      XCTAssertTrue(el("resume").isHittable, t)
+      el("resume").tap(); XCTAssertTrue(shows(el("screen.workout")), t)
+      hideWorkout()
+      XCTAssertTrue(app.tabBars.buttons[t].isSelected, "back on \(t)")
+    }
+    tab("History")
+    el("resume").tap()
+    XCTAssertTrue(shows(el("finish")))
+    for _ in 0..<3 where !el("finish-discard").exists { el("finish").tap(); _ = el("finish-discard").waitForExistence(timeout: 2) }   // a tap during the slide-in is lost
+    el("finish-discard").tap()
+    XCTAssertTrue(shows(app.alerts.firstMatch)); app.alerts.firstMatch.buttons["Discard workout"].tap()
+    XCTAssertTrue(el("resume").waitForNonExistence(timeout: 3))
+    tab("History"); XCTAssertTrue(shows(el("screen.history")))
+    let after = tabGeometry()
+    print("GEOMETRY after discard strip \(after.strip) centers \(after.centers)")
+    for (a, b) in zip(idle.centers, after.centers) { XCTAssertEqual(a.y, b.y, accuracy: 0.5) }
+    shot("Tabs · after Discard · History")
+  }
+
+  /// Settings is its own tab and stack: Sync is pushed and comes back to Settings; Import's picker cancels to Settings
+  /// with nothing changed; the tab keeps its place when left and opened again.
+  func testSettingsIsATabWithItsOwnFlows() {
+    let dir = launchWithPullToday()
+    let before = stateDoc(dir)
+    tab("Settings")
+    XCTAssertTrue(shows(el("screen.settings")))
+    XCTAssertFalse(el("sync-cloud").exists, "no cloud without a server")
+    shot("Settings tab")
+    el("settings-sync").tap()
+    XCTAssertTrue(shows(el("pair-address")))
+    tab("Workout"); tab("Settings")
+    XCTAssertTrue(shows(el("pair-address")), "the tab kept its place")
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(shows(el("screen.settings")))
+    XCTAssertTrue(shows(el("menu-import")))
+    el("menu-import").tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(shows(cancel, 5), "the file picker")
+    cancel.tap()
+    XCTAssertTrue(shows(el("screen.settings")))
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    XCTAssertEqual(stateDoc(dir)["workouts"] as? NSArray, before["workouts"] as? NSArray)
+  }
+
+  /// The cloud sits where Settings was, only with a server: none in the demo or unpaired; paired with the scratch
+  /// server it says synced, and its panel shows the last sync and what is waiting.
+  func testTheConnectionCloudInWorkoutsCorner() throws {
+    XCTAssertTrue(shows(el("screen.home")))
+    XCTAssertFalse(el("sync-cloud").exists, "not in the demo")
+    let web = try XCTUnwrap(Web.fromEnv, "scripts/it-server.sh starts the server")
+    app.terminate()
+    app.launchEnvironment = ["MYGYM_DATA_DIR": freshDataDir()]
+    app.launch()
+    XCTAssertFalse(el("sync-cloud").exists, "not unpaired")
+    el("connect").tap()
+    try connect(web)
+    XCTAssertTrue(shows(el("sync-status"), 10))
+    el("sync-done").tap()
+    let cloud = el("sync-cloud")
+    XCTAssertTrue(shows(cloud, 10))
+    let synced = NSPredicate(format: "label == 'Server connection, All synced'")
+    expectation(for: synced, evaluatedWith: cloud); waitForExpectations(timeout: 10)
+    XCTAssertGreaterThanOrEqual(cloud.frame.width, 44); XCTAssertGreaterThanOrEqual(cloud.frame.height, 44)
+    shot("Cloud · synced")
+    cloud.tap()
+    XCTAssertTrue(shows(el("cloud-panel")))
+    XCTAssertEqual(el("cloud-waiting").label, "0")
+    XCTAssertNotEqual(el("cloud-last").label, "Never")
+    XCTAssertTrue(el("cloud-action").label == "Sync now")
+    shot("Cloud · synced · panel")
+  }
+
+  /// A completed 60 × 8 at RIR 0 and failure, made a warm-up: asked first; Cancel leaves the row exactly as it was.
+  func testMakingAnEffortfulSetAWarmUpAsksFirst() throws {
+    let dir = launchWithPullToday()
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("tick-0-0")))
+    el("hide-workout").tap()
+    app.terminate()
+    var doc = stateDoc(dir)
+    var a = doc["active"] as! [String: Any]
+    var es = a["entries"] as! [[String: Any]]
+    var rows = es[0]["sets"] as! [[String: Any]]
+    rows = rows.filter { ($0["warmup"] as? Bool) != true && ($0["phase"] as? String) != "warmup" }
+    rows[0] = ["w": 60, "r": 8, "done": true, "rir": 0, "failure": true]
+    es[0]["sets"] = rows; a["entries"] = es; doc["active"] = a
+    try JSONSerialization.data(withJSONObject: doc).write(to: URL(fileURLWithPath: dir).appendingPathComponent("state.json"))
+    app.launch()
+    if shows(el("resume"), 3) { el("resume").tap() }
+    XCTAssertTrue(shows(el("set-kind-0-0")))
+    el("set-kind-0-0").tap(); app.buttons["Make warm-up"].tap()
+    let alert = app.alerts["Make it a warm-up?"]
+    XCTAssertTrue(shows(alert))
+    XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'RIR 0, failure'")).firstMatch.exists)
+    shot("Make warm-up · effort question")
+    alert.buttons["Cancel"].tap()
+    XCTAssertEqual(el("set-kind-0-0").label, "Set 1")
+    el("hide-workout").tap()
+    let kept = waitForDisk(dir) { _ in true }
+    let row = (((kept["active"] as! [String: Any])["entries"] as! [[String: Any]])[0]["sets"] as! [[String: Any]])[0]
+    XCTAssertEqual(row["rir"] as? Double, 0); XCTAssertEqual(row["failure"] as? Bool, true); XCTAssertEqual(row["w"] as? Double, 60)
+    el("resume").tap()
+    el("set-kind-0-0").tap(); app.buttons["Make warm-up"].firstMatch.tap()
+    let again = app.alerts["Make it a warm-up?"]
+    XCTAssertTrue(shows(again))
+    again.buttons.matching(NSPredicate(format: "label == 'Make warm-up'")).firstMatch.tap()
+    XCTAssertTrue(again.waitForNonExistence(timeout: 3))
+    XCTAssertEqual(el("set-kind-0-0").label, "Warm-up 1")
+  }
+
+  /// The set number: a small chip in a whole 44-point cell. Its edge opens the menu as its centre does, and neither
+  /// ticks the set; W1, 1 and a two-digit 10 each fit; the chip sits on the row's first line.
+  func testTheSetNumberChipAndItsWholeTarget() {
+    _ = launchWithPullToday()
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("set-kind-0-0")))
+    let badge = el("set-kind-0-0")
+    XCTAssertEqual(badge.frame.width, 44, accuracy: 0.5); XCTAssertEqual(badge.frame.height, 44, accuracy: 0.5)
+    for (dx, dy) in [(0.5, 0.5), (0.04, 0.04), (0.96, 0.96), (0.04, 0.96)] {
+      el("set-kind-0-0").coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)).tap()
+      XCTAssertTrue(shows(app.buttons["Make warm-up"]), "menu from (\(dx), \(dy))")
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()   // closes the menu
+      XCTAssertTrue(app.buttons["Make warm-up"].waitForNonExistence(timeout: 2))
+      XCTAssertNotEqual(el("tick-0-0").value as? String, "Done", "no tick from (\(dx), \(dy))")
+    }
+    XCTAssertEqual(abs(badge.frame.midY - el("w-0-0").frame.midY), 0, accuracy: 1, "on the row's line")
+    el("set-kind-0-0").tap(); app.buttons["Make warm-up"].tap()
+    XCTAssertEqual(el("set-kind-0-0").label, "Warm-up 1")
+    for _ in 0..<9 { el("add-set-0").tap() }
+    let ten = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'set-kind-0-' AND label == 'Set 10'")).firstMatch
+    for _ in 0..<4 where !ten.isHittable { app.swipeUp() }
+    XCTAssertTrue(ten.exists, "a two-digit set")
+    XCTAssertEqual(ten.frame.width, 44, accuracy: 0.5)
+    shot("Set chips · W1 to 10")
   }
 
   // MARK: 015 — Finish: as logged, the source routine, Discard
