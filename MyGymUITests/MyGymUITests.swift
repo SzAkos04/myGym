@@ -1837,7 +1837,22 @@ final class MyGymUITests: XCTestCase {
     XCTAssertEqual((doc["workouts"] as? [Any])?.count, (before["workouts"] as? [Any])?.count, "nothing saved")
     el("hide-workout").tap()
     XCTAssertTrue(shows(el("resume")))
-    XCTAssertFalse(templateCard.exists, "a running workout is protected: no template to start over it")
+    // With it running the page is not empty: the templates stay, and one offers Resume, never a second workout.
+    XCTAssertTrue(shows(templateCard), "the templates stay while a workout runs")
+    XCTAssertFalse(el("quick-start").exists, "no empty workout over the running one")
+    templateCard.tap()
+    XCTAssertTrue(shows(el("preview-resume")))
+    XCTAssertFalse(el("confirm-start").exists, "a running workout is protected")
+    shot("Template preview · a workout running")
+    el("preview-resume").tap()
+    XCTAssertTrue(shows(el("screen.workout")))
+    XCTAssertEqual((stateDoc(dir)["active"] as? [String: Any])?["routineIds"] as? [String], [rid], "the same workout")
+    hideWorkout()
+    // The heading opens it too.
+    XCTAssertTrue(shows(el("active-workout")))
+    shot("Workout tab · a workout running")
+    el("active-workout").tap()
+    XCTAssertTrue(shows(el("screen.workout")))
   }
 
   /// The tab strip and its buttons, measured apart from the bar above it.

@@ -44,12 +44,16 @@ struct TodayView: View {
 
       if let a = store.active {
         Section {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(JS.string(a["name"])).font(.title2.weight(.bold))
-            Text("In progress · \(Today.setsLabel(.object(a)))").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+          // A tap opens it, like the bar over the tab bar (RootView); the templates stay below, each preview offering Resume.
+          Button { workoutShown = true } label: {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(JS.string(a["name"])).font(.title2.weight(.bold))
+              Text("In progress · \(Today.setsLabel(.object(a)))").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
           }
+          .buttonStyle(.plain).accessibilityHint("Opens the workout").accessibilityIdentifier("active-workout")
           .listRowSeparator(.hidden)
-          // Opened from the bar over the tab bar (RootView): no second Resume here.
         }
       } else if !todays.isEmpty {
         let exercises = todays.flatMap { r in JS.arrayOf(r["ex"]).map { (r, $0) } }
@@ -122,33 +126,31 @@ struct TodayView: View {
         }
       }
 
-      if store.active == nil {
-        Section {
-          if store.routines.isEmpty {
-            Text("No templates yet. Make one with + Template.").foregroundStyle(.secondary).accessibilityIdentifier("no-routines")
-          } else {
-            let columns = dynamicType.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.flexible(), spacing: 12), GridItem(.flexible())]
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
-              ForEach(Array(store.routines.enumerated()), id: \.offset) { _, r in
-                Button { starting = r } label: { TemplateCard(routine: r, last: Stats.lastPerformed(store.S, r["id"] ?? .null)) }
-                  .buttonStyle(.plain)
-                  .accessibilityLabel(JS.string(r["name"]))
-                  .accessibilityHint("Shows the workout before it starts")
-                  .accessibilityIdentifier("start-\(JS.string(r["id"]))")
-                  .contextMenu { Button("Edit template", systemImage: "pencil") { opened = JS.string(r["id"]) } }
-              }
+      Section {
+        if store.routines.isEmpty {
+          Text("No templates yet. Make one with + Template.").foregroundStyle(.secondary).accessibilityIdentifier("no-routines")
+        } else {
+          let columns = dynamicType.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.flexible(), spacing: 12), GridItem(.flexible())]
+          LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            ForEach(Array(store.routines.enumerated()), id: \.offset) { _, r in
+              Button { starting = r } label: { TemplateCard(routine: r, last: Stats.lastPerformed(store.S, r["id"] ?? .null)) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(JS.string(r["name"]))
+                .accessibilityHint("Shows the workout before it starts")
+                .accessibilityIdentifier("start-\(JS.string(r["id"]))")
+                .contextMenu { Button("Edit template", systemImage: "pencil") { opened = JS.string(r["id"]) } }
             }
-            .listRowSeparator(.hidden)
           }
-        } header: {
-          HStack {
-            Text("Templates").font(.title2.weight(.bold)).foregroundStyle(Color(.label))
-            Spacer()
-            Button { newRoutine = "" } label: { Label("Template", systemImage: "plus").font(.subheadline.weight(.semibold)).labelStyle(TapTarget()) }
-              .foregroundStyle(Theme.accent).accessibilityLabel("New template").accessibilityIdentifier("new-template")
-          }
-          .textCase(nil)
+          .listRowSeparator(.hidden)
         }
+      } header: {
+        HStack {
+          Text("Templates").font(.title2.weight(.bold)).foregroundStyle(Color(.label))
+          Spacer()
+          Button { newRoutine = "" } label: { Label("Template", systemImage: "plus").font(.subheadline.weight(.semibold)).labelStyle(TapTarget()) }
+            .foregroundStyle(Theme.accent).accessibilityLabel("New template").accessibilityIdentifier("new-template")
+        }
+        .textCase(nil)
       }
       if store.serverStatus != .demo && store.syncState != .signedOut && !(store.isBlank && store.connection == nil && store.owner == nil) {
         Section {

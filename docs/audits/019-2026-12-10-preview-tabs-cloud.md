@@ -73,3 +73,13 @@ The trouble cloud was captured by hand: the app was paired with the scratch serv
 - **Two-routine Finish switches:** covered by GymKit; there is no UI test with two routines.
 - **Strong comparison:** no Strong reference image was in the repository, so the chip was sized against the existing logger only.
 - **Not run:** the full UI suite and a physical device.
+
+## Follow-up: the Workout tab while a workout runs
+
+With a workout running, the tab showed only the workout's name, which could not be tapped. The templates and Empty
+Workout were hidden by `if store.active == nil` (from 038d561e), so the preview's Resume could not be reached from a
+card. Now the templates and the rotation stay; a card's preview offers Resume, never a second Start; the heading
+(`active-workout`) opens the workout; Empty Workout stays hidden. `testATemplatePreviewStartsNothingUntilStart` covers
+it. These 10 affected UI tests pass: preview, tabs, running bar, both 44 pt checks, contrast, summary swipe, timed per-side,
+rotation round, and Previous.
+Shots: `workout-tab-while-running`, `preview-while-running`, `workout-tab-running-paired`.
