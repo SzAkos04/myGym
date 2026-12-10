@@ -645,6 +645,16 @@ public enum History {
   public static func setUnitsTotal(_ entries: JSON?) -> Double {
     JS.arrayOf(entries).reduce(0) { n, e in n + JS.arrayOf(e["sets"]).reduce(0) { $0 + setUnits($1) } }
   }
+  /// What a saved set left open says in History: nil when its work was done; "Not done"; or, on a per-side set with
+  /// one limb done, which limb was not ("R not done").
+  public static func openMark(_ s: JSON?) -> String? {
+    if WorkoutModel.isSideSet(s) {
+      let open = ["L", "R"].filter { s["sides"][$0]["done"] != .bool(true) }
+      return open.isEmpty ? nil : open.count == 2 ? "Not done" : "\(open[0]) not done"
+    }
+    return s["done"] == .bool(true) ? nil : "Not done"
+  }
+
   public static func setsDone(_ w: JSON?) -> Double {
     JS.arrayOf(w["entries"]).reduce(0) { n, e in n + JS.arrayOf(e["sets"]).reduce(0) { $0 + doneUnits($1) } }
   }

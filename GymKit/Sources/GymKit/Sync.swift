@@ -98,6 +98,8 @@ public enum Sync {
         var xs = JS.arrayOf(out[list])
         guard let i = xs.firstIndex(where: { entryKey(list, $0) == key }) else { continue }   // deleted meanwhile: it stays deleted
         var e = JS.objectOf(xs[i])
+        // Made from a version that has changed since (Finish's routine update): the newer one stays.
+        if JS.objectOf(op["if"]).contains(where: { e[$0.key] != $0.value }) { continue }
         for (k, v) in JS.objectOf(op["set"]) { e[k] = v }
         for k in JS.arrayOf(op["unset"]) { e[JS.string(k)] = nil }
         xs[i] = .object(e)
@@ -171,10 +173,12 @@ public enum Sync {
       let list = JS.string(o["list"])
       if ["workouts", "bodyweight", "routines"].contains(list) { o["entry"] = JS.arrayOf(conv([list: .array([o["entry"] ?? .null])])[list]).first }
     case "patch":
-      if JS.string(o["list"]) == "routines", o["set"]?["ex"] != nil {
-        var set = JS.objectOf(o["set"])
-        set["ex"] = JS.arrayOf(conv(["routines": .array([.object(["ex": set["ex"]!])])])["routines"]).first?["ex"]
-        o["set"] = .object(set)
+      if JS.string(o["list"]) == "routines" {
+        for part in ["set", "if"] where o[part]?["ex"] != nil {
+          var set = JS.objectOf(o[part])
+          set["ex"] = JS.arrayOf(conv(["routines": .array([.object(["ex": set["ex"]!])])])["routines"]).first?["ex"]
+          o[part] = .object(set)
+        }
       }
     case "set":
       if JS.string(o["key"]) == "targetW" { o["value"] = conv(["targetW": o["value"] ?? .null])["targetW"] }

@@ -21,7 +21,7 @@ import Testing
 
   @Test func savedWithoutTheOpenSetsTheWorkoutHasOnlyLoggedWork() throws {
     let S: Obj = ["unit": .string("kg"), "workouts": .array([]), "active": .object(Live.dropUnfinished(A))]
-    let f = try #require(Live.finish(S, now: 1_770_003_600_000))
+    let f = try #require(Live.finish(S, now: 1_770_003_600_000, mode: .dropUnfinished))
     let entries = JS.arrayOf(f.workout["entries"])
     #expect(entries.count == 1)
     #expect(JS.arrayOf(entries[0]["sets"]).count == 2)

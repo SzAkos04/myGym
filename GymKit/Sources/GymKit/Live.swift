@@ -8,10 +8,14 @@ public enum Live {
   public static func begin(_ S: JSON, routineIds: [JSON], bw: Double?, now: Double, id: String, today: String) -> Obj {
     let built = Session.buildCombinedEntries(S, .array(routineIds))
     let names = built.routines.map { JS.string($0["name"]) }
-    return ["id": .string(id), "d": .string(today), "start": .num(now), "routineIds": .array(built.routineIds),
-            "name": .string(built.routines.isEmpty ? "Freestyle" : Session.deriveSessionName(names) ?? "Freestyle"),
-            "bw": bw.map(JSON.num) ?? .null, "cur": .number(0), "entries": .array(built.entries),
-            "workoutView": JS.truthy(S["workoutView"]) ? S["workoutView"]! : .string("cards")]
+    // Where each entry came from, for Finish's "Update <routine>" (RoutineUpdate).
+    let stamped = RoutineUpdate.stamp(built.entries, routines: built.routines)
+    var a: Obj = ["id": .string(id), "d": .string(today), "start": .num(now), "routineIds": .array(built.routineIds),
+                  "name": .string(built.routines.isEmpty ? "Freestyle" : Session.deriveSessionName(names) ?? "Freestyle"),
+                  "bw": bw.map(JSON.num) ?? .null, "cur": .number(0), "entries": .array(stamped.entries),
+                  "workoutView": JS.truthy(S["workoutView"]) ? S["workoutView"]! : .string("cards")]
+    if !stamped.src.isEmpty { a["srcRoutines"] = .object(stamped.src) }
+    return a
   }
 
   static func entries(_ A: Obj) -> [JSON] { JS.arrayOf(A["entries"]) }
@@ -122,17 +126,21 @@ public enum Live {
   /// Whether set `i` may be deleted: the rule removeSetAt applies (an exercise keeps one set; an L/R pair is one).
   public static func canRemoveSet(_ A: Obj, _ idx: Int, _ i: Int) -> Bool { removeSetAt(A, idx, i) != nil }
 
-  /// What Finish can do with the session as it is, and how to put it.
-  public enum FinishChoice: Equatable, Sendable { case save, tickAll, dropUnfinished }
+  /// What Finish can do with the session as it is, and how to put it. `save` and `asLogged` save the same way (as
+  /// logged); `save` is the one choice when nothing is open.
+  public enum FinishChoice: Equatable, Sendable { case save, asLogged, tickAll, dropUnfinished }
+  /// How the session is saved: every exercise and set as it stands (open ones saved as not done), every set ticked
+  /// first, or only the sets with work done.
+  public enum FinishMode: Equatable, Sendable { case asLogged, tickAll, dropUnfinished }
   public struct FinishPrompt: Equatable, Sendable { public let title: String, message: String, choices: [FinishChoice] }
   public static func finishPrompt(_ A: Obj) -> FinishPrompt {
     let done = History.setsDone(.object(A)), total = History.setUnitsTotal(A["entries"])
     if total == 0 { return FinishPrompt(title: "Save this workout?", message: "It has no sets.", choices: [.save]) }
-    if done == 0 { return FinishPrompt(title: "Nothing ticked yet", message: "Tick every set as done and save, or keep going.", choices: [.tickAll]) }
     let open = total - done
     if open > 0 {
-      return FinishPrompt(title: "\(Today.num(open)) \(open == 1 ? "set" : "sets") still open",
-                          message: "Tick the open sets as done, or leave them out of the saved workout.", choices: [.tickAll, .dropUnfinished])
+      return FinishPrompt(title: done == 0 ? "Nothing ticked yet" : "\(Today.num(open)) \(open == 1 ? "set" : "sets") still open",
+                          message: "Finish as logged saves open sets as not done; they count for nothing.",
+                          choices: done == 0 ? [.asLogged, .tickAll] : [.asLogged, .tickAll, .dropUnfinished])
     }
     return FinishPrompt(title: "Save workout?", message: "Every set is ticked.", choices: [.save])
   }
@@ -179,12 +187,21 @@ public enum Live {
     return Tick(active: next, checked: checked, exerciseDone: exDone, workoutDone: workoutDone)
   }
 
-  public struct Finished { public let state: Obj; public let workout: Obj; public let prs: [JSON]; public let e1prs: [Obj] }
+  public struct Finished {
+    public let state: Obj; public let workout: Obj; public let prs: [JSON]; public let e1prs: [Obj]
+    /// The routines this finish updated, each with its operation for the server.
+    public var routines: [RoutineUpdate.Applied] = []
+  }
 
   /// The session saved: records found, the workout appended with its volume, the confirmed weights raised,
   /// the session closed. sheets.jsx doFinishWorkout (a live session; backfill comes with the History screen).
-  public static func finish(_ S: Obj, now: Double) -> Finished? {
-    guard case .object(let A)? = S["active"] else { return nil }
+  /// `updateRoutines`: the structure this session changed written back to its routines (RoutineUpdate), read from
+  /// the session as it was before `mode` ticked or dropped anything. Nil when no session is running, so a second
+  /// tap saves nothing twice.
+  public static func finish(_ S: Obj, now: Double, mode: FinishMode = .asLogged, updateRoutines: Bool = false) -> Finished? {
+    guard case .object(let raw)? = S["active"] else { return nil }
+    let changes = updateRoutines ? RoutineUpdate.preview(.object(S), raw).changes : []
+    let A = mode == .tickAll ? markAllSetsDone(raw) : mode == .dropUnfinished ? dropUnfinished(raw) : raw
     let st: JSON = .object(S)
     var prs: [JSON] = [], e1prs: [Obj] = []
     for e in entries(A) {
@@ -195,7 +212,7 @@ public enum Live {
         rec["id"] = e["id"]; e1prs.append(rec)
       }
     }
-    var w = Session.buildCompletedWorkout(.object(A), end: Session.sessionEnd(.object(A), now: now), prs: prs)
+    var w = Session.buildCompletedWorkout(.object(A), end: Session.sessionEnd(.object(A), now: now), prs: prs, keepOpen: mode == .asLogged)
     w["vol"] = .num(History.workoutVolume(.object(w)))
     var out = S
     var exWeights = JS.objectOf(S["exWeights"])
@@ -212,7 +229,8 @@ public enum Live {
     out["active"] = .null
     // A rotation's pass this workout completed starts the next one (rotation.js refillAfter, as the web does it).
     out = Rotation.refillAfter(out, .object(w), today: Dates.isoOf(Date(timeIntervalSince1970: now / 1000)), now: now).0
-    return Finished(state: out, workout: w, prs: prs, e1prs: e1prs)
+    let (updated, applied) = RoutineUpdate.apply(out, changes)
+    return Finished(state: updated, workout: w, prs: prs, e1prs: e1prs, routines: applied)
   }
 
   /// Every set ticked, both sides of a per-side row, each exercise with the top weight its last tick would have

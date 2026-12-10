@@ -13,6 +13,9 @@ struct WorkoutView: View {
   @State private var adding = false
   @State private var confirmFinish = false
   @State private var confirmDiscard = false
+  /// What the Finish sheet chose, done once it has gone (a save opens the summary, Discard its confirmation).
+  @State private var pending: Pending?
+  enum Pending: Equatable { case finish(Live.FinishMode, update: Bool), discard }
 
   var body: some View {
     Group {
@@ -132,19 +135,24 @@ struct WorkoutView: View {
         }
       }
     }
-    .alert(Live.finishPrompt(a).title, isPresented: $confirmFinish) {
-      ForEach(Live.finishPrompt(a).choices, id: \.self) { c in
-        switch c {
-        case .save: Button("Save") { store.finish() }
-        case .tickAll: Button("Tick all and save") { store.finish(.tickAll) }
-        case .dropUnfinished: Button("Discard unfinished and save", role: .destructive) { store.finish(.dropUnfinished) }
-        }
+    .sheet(isPresented: $confirmFinish, onDismiss: {
+      let p = pending
+      pending = nil
+      switch p {
+      case .finish(let mode, let update)?: store.finish(mode, updateRoutines: update)
+      case .discard?: confirmDiscard = true
+      case nil: break
       }
-      Button("Cancel", role: .cancel) {}
-    } message: { Text(Live.finishPrompt(a).message) }
+    }) {
+      FinishSheet(prompt: Live.finishPrompt(a), preview: RoutineUpdate.preview(store.S, a)) { choice in
+        if pending == nil { pending = choice }   // a second tap while it closes changes nothing
+        confirmFinish = false
+      }
+    }
+    // One confirmation for both ways in (the title's menu and Finish). Nothing is saved, nothing else is touched.
     .alert("Discard this workout?", isPresented: $confirmDiscard) {
       Button("Discard workout", role: .destructive) { store.discard(); shown = false }
-      Button("Cancel", role: .cancel) {}
+      Button("Keep working out", role: .cancel) {}
     } message: { Text("Nothing of it is saved.") }
     .toolbar {
       ToolbarItemGroup(placement: .topBarLeading) {
@@ -778,5 +786,82 @@ struct TapTarget: LabelStyle {
   func makeBody(configuration: Configuration) -> some View {
     HStack(spacing: 6) { configuration.icon; configuration.title }
       .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+  }
+}
+
+/// Finish: how the open sets are saved, the source routine updated or not (off unless turned on), or the whole
+/// workout discarded. Each choice is handed back and run once the sheet has gone.
+private struct FinishSheet: View {
+  let prompt: Live.FinishPrompt
+  let preview: RoutineUpdate.Preview
+  let choose: (WorkoutView.Pending?) -> Void
+  @State private var update = false
+
+  private static func label(_ c: Live.FinishChoice) -> String {
+    switch c {
+    case .save: "Save"
+    case .asLogged: "Finish as logged"
+    case .tickAll: "Mark all sets done and finish"
+    case .dropUnfinished: "Save completed sets only"
+    }
+  }
+  private static func id(_ c: Live.FinishChoice) -> String {
+    switch c {
+    case .save: "finish-save"
+    case .asLogged: "finish-as-logged"
+    case .tickAll: "finish-tick-all"
+    case .dropUnfinished: "finish-completed-only"
+    }
+  }
+  private static func mode(_ c: Live.FinishChoice) -> Live.FinishMode {
+    switch c {
+    case .save, .asLogged: .asLogged
+    case .tickAll: .tickAll
+    case .dropUnfinished: .dropUnfinished
+    }
+  }
+
+  var body: some View {
+    NavigationStack {
+      List {
+        if !preview.changes.isEmpty {
+          Section {
+            Toggle(isOn: $update) { Text("Update \(preview.changes.map(\.name).joined(separator: " and "))") }
+              .accessibilityIdentifier("finish-update")
+            ForEach(Array(preview.changes.enumerated()), id: \.offset) { k, c in
+              VStack(alignment: .leading, spacing: 4) {
+                if preview.changes.count > 1 { Text(c.name).font(.subheadline.weight(.semibold)) }
+                ForEach(c.lines, id: \.self) { Text($0).font(.subheadline).foregroundStyle(.secondary) }
+              }
+              .accessibilityElement(children: .combine)
+              .accessibilityIdentifier("finish-preview-\(k)")
+            }
+          } header: { Text("Routine") } footer: {
+            Text(update ? "Only these changes go into the routine; weights, reps and ticks stay in this workout." : "Off: the routine stays as it is.")
+          }
+        }
+        if !preview.stale.isEmpty {
+          Section { Text("\(preview.stale.joined(separator: " and ")) changed since you started, so it stays as it is.").font(.subheadline).foregroundStyle(.secondary) }
+        }
+        Section {
+          ForEach(Array(prompt.choices.enumerated()), id: \.offset) { k, c in
+            Button { choose(.finish(Self.mode(c), update: update)) } label: {
+              Text(Self.label(c)).font(k == 0 ? .headline : .body).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            }
+            .accessibilityIdentifier(Self.id(c))
+          }
+        } footer: { Text(prompt.message) }
+        Section {
+          Button(role: .destructive) { choose(.discard) } label: {
+            Label("Discard workout", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+          }
+          .accessibilityIdentifier("finish-discard")
+        } footer: { Text("Nothing of this workout is saved.") }
+      }
+      .navigationTitle(prompt.title)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choose(nil) }.accessibilityIdentifier("finish-cancel") } }
+    }
+    .accessibilityIdentifier("finish-sheet")
   }
 }

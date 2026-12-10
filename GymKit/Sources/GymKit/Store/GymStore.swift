@@ -287,21 +287,13 @@ final class GymStore {
     rest = r.ends > now ? Rest(ends: r.ends.addingTimeInterval(sec), total: r.total + sec) : Rest(ends: now.addingTimeInterval(sec), total: sec)
   }
 
-  /// What to do with the sets still open when the session is saved.
-  enum FinishMode { case asIs, tickAll, dropUnfinished }
-
-  /// Finish and save: records, the workout appended, the confirmed weights raised, the session closed.
-  func finish(_ mode: FinishMode = .asIs) {
-    var raw = doc.raw
-    if let a = active {
-      switch mode {
-      case .asIs: break
-      case .tickAll: raw["active"] = .object(Live.markAllSetsDone(a))
-      case .dropUnfinished: raw["active"] = .object(Live.dropUnfinished(a))
-      }
-    }
+  /// Finish and save: records, the workout appended, the confirmed weights raised, the session closed; with
+  /// `updateRoutines`, the structure it changed written back to its routines. A second call finds no session and
+  /// does nothing, so a double tap saves once.
+  func finish(_ mode: Live.FinishMode = .asLogged, updateRoutines: Bool = false) {
+    let raw = doc.raw
     let now = Date().timeIntervalSince1970 * 1000
-    guard let f = Live.finish(raw, now: now) else { return }
+    guard let f = Live.finish(raw, now: now, mode: mode, updateRoutines: updateRoutines) else { return }
     let before = JS.objectOf(doc.raw["exWeights"])
     let ticket = commit(f.state)
     finishTicket = ticket
@@ -312,6 +304,7 @@ final class GymStore {
     // with it, the rotation's next pass when this workout completed one (Live.finish started it here).
     if queues {
       queue(Sync.finishedOp(workout: f.workout, exWeightsBefore: before, exWeightsAfter: JS.objectOf(f.state["exWeights"])))
+      for r in f.routines { queue(r.op) }
       if f.state["queue"] != raw["queue"] {
         queue(Sync.refillOp(Sync.workoutKey(.object(f.workout)), today: Dates.isoOf(Date(timeIntervalSince1970: now / 1000)), now: now))
       }

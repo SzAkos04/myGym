@@ -148,7 +148,9 @@ public enum Session {
 
   public static let forgottenGapMs = 20.0 * 60 * 1000
 
-  static func finishedRow(_ set: JSON) -> JSON {
+  /// `keepTime`: an open hold keeps the time it has ("Finish as logged": the saved workout is the log); otherwise, as
+  /// the web does it, the plan a displaced hold set aside goes back.
+  static func finishedRow(_ set: JSON, keepTime: Bool = false) -> JSON {
     guard JS.truthy(set) else { return set }
     let sideMarked = WorkoutModel.isSideSet(set) && (!JS.isNullish(set["sides"]["L"]["weightOrigin"]) || !JS.isNullish(set["sides"]["R"]["weightOrigin"]))
     if JS.isNullish(set["planSec"]) && JS.isNullish(set["weightOrigin"]) && !sideMarked { return set }
@@ -159,7 +161,7 @@ public enum Session {
       for k in ["L", "R"] { var s = JS.objectOf(sides[k]); s["weightOrigin"] = nil; sides[k] = .object(s) }
       rest["sides"] = .object(sides)
     }
-    if JS.isNullish(set["planSec"]) || JS.truthy(rest["done"]) { return .object(rest) }
+    if JS.isNullish(set["planSec"]) || JS.truthy(rest["done"]) || keepTime { return .object(rest) }
     rest["sec"] = set["planSec"]
     return .object(rest)
   }
@@ -186,9 +188,11 @@ public enum Session {
   }
 
   /// The saved workout a finished session becomes. `snapshotFor` gives a custom exercise's muscles.
-  public static func buildCompletedWorkout(_ active: JSON?, end: Double, prs: [JSON] = [], snapshotFor: ((JSON) -> Obj?)? = nil) -> Obj {
+  /// `keepOpen`: every exercise with a set kept, even one with nothing done ("Finish as logged"); otherwise only those
+  /// with work.
+  public static func buildCompletedWorkout(_ active: JSON?, end: Double, prs: [JSON] = [], snapshotFor: ((JSON) -> Obj?)? = nil, keepOpen: Bool = false) -> Obj {
     var entries: [JSON] = JS.arrayOf(active["entries"]).map { entry in
-      var c: Obj = ["id": entry["id"] ?? .null, "sets": .array(JS.arrayOf(entry["sets"]).map(finishedRow))]
+      var c: Obj = ["id": entry["id"] ?? .null, "sets": .array(JS.arrayOf(entry["sets"]).map { finishedRow($0, keepTime: keepOpen) })]
       if entry["id"] == nil { c["id"] = nil }
       let top = History.bestWeightForEntry(entry)
       c["topW"] = top != 0 && !top.isNaN ? .num(top) : .null
@@ -204,7 +208,7 @@ public enum Session {
         if JS.truthy(entry["notePin"]) { c["notePin"] = .bool(true) }
       }
       return .object(c)
-    }.filter { JS.arrayOf($0["sets"]).contains(where: WorkoutModel.hasCompletedWork) }
+    }.filter { keepOpen ? !JS.arrayOf($0["sets"]).isEmpty : JS.arrayOf($0["sets"]).contains(where: WorkoutModel.hasCompletedWork) }
     entries = History.cleanupSg(entries)
     let sessionNote = (JS.truthy(active["note"]) ? JS.string(active["note"]) : "").trimmingCharacters(in: .whitespacesAndNewlines)
     let ri = active["routineIds"]

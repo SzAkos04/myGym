@@ -38,13 +38,13 @@ final class MyGymUITests: XCTestCase {
     XCTAssertTrue(shows(el("confirm-start")))
     el("confirm-start").tap()
   }
-  /// Finish from the toolbar, answering how the open sets go.
-  private func save(_ answer: String = "Tick all and save") {
+  /// Finish from the toolbar, answering how the open sets go (the Finish sheet's choices, by label).
+  private func save(_ answer: String = "Mark all sets done and finish") {
     XCTAssertTrue(shows(el("finish")))
     el("finish").tap()
-    let alert = app.alerts.firstMatch
-    XCTAssertTrue(shows(alert), "an alert in the middle of the screen")
-    alert.buttons[answer].tap()
+    let b = app.buttons[answer]
+    XCTAssertTrue(shows(b), "Finish offers \(answer)")
+    b.tap()
   }
   /// What the first screen of a workout holds as today's numbers: the weight and reps typed in the rows.
   private var setLines: [String] {
@@ -499,12 +499,12 @@ final class MyGymUITests: XCTestCase {
     XCTAssertEqual(app.textFields["w-0-0"].value as? String, "17,5")
   }
 
-  /// "Discard unfinished and save": the workout keeps only the set that was done.
+  /// "Save completed sets only": the workout keeps only the set that was done.
   func testDiscardingTheUnfinishedSetsSavesOnlyWhatWasDone() {
     startWorkout()
     XCTAssertTrue(shows(el("tick-0-0")))
     el("tick-0-0").tap()
-    save("Discard unfinished and save")
+    save("Save completed sets only")
     XCTAssertTrue(shows(el("summary-line"), 5))
     XCTAssertTrue(el("summary-line").label.hasSuffix("1 set"), el("summary-line").label)
   }
@@ -703,7 +703,7 @@ final class MyGymUITests: XCTestCase {
     XCTAssertTrue(setLabel(0).hasPrefix("Warm-up 1, previous none"), "a first-ever exercise: \(setLabel(0))")
     XCTAssertTrue(setLabel(1).hasPrefix("Set 1, previous none"), setLabel(1))
     el("tick-0-1").tap()
-    save("Discard unfinished and save")
+    save("Save completed sets only")
     XCTAssertTrue(shows(el("summary-done"), 5))
     el("summary-done").tap()
 
@@ -775,10 +775,9 @@ final class MyGymUITests: XCTestCase {
       XCTAssertTrue(shows(el("tick-0-0")), "the first exercise, with its rows")
       el("tick-0-0").tap()
       el("finish").tap()
-      let alert = app.alerts.firstMatch
-      XCTAssertTrue(shows(alert))
+      XCTAssertTrue(shows(el("finish-sheet")))
       // One set (the profile's last bench session had one) is all done: plain Save; more: the open ones left out.
-      (alert.buttons["Discard unfinished and save"].exists ? alert.buttons["Discard unfinished and save"] : alert.buttons["Save"]).tap()
+      (el("finish-completed-only").exists ? el("finish-completed-only") : el("finish-save")).tap()
       XCTAssertTrue(shows(el("summary-done"), 5))
       el("summary-done").tap()
       XCTAssertTrue(shows(el("screen.home"), 5))
@@ -916,7 +915,7 @@ final class MyGymUITests: XCTestCase {
     let note = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'session-note-' AND label CONTAINS 'Grip wider'")).firstMatch
     XCTAssertTrue(shows(note), "the note survived")
     el("tick-0-0").tap()
-    save("Discard unfinished and save")
+    save("Save completed sets only")
     XCTAssertTrue(shows(el("summary-state"), 5))
     let saved = el("summary-state")
     for _ in 0..<10 where saved.label != "Saved" { _ = saved.waitForExistence(timeout: 0.3) }
@@ -1013,7 +1012,7 @@ final class MyGymUITests: XCTestCase {
       try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir)
       try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: state)
     }
-    save("Discard unfinished and save")
+    save("Save completed sets only")
     XCTAssertTrue(shows(el("summary-not-saved"), 5), "the summary says it is not saved")
     XCTAssertNotEqual(el("summary-state").label, "Saved")
     shot("Summary, not saved")
@@ -1050,13 +1049,13 @@ final class MyGymUITests: XCTestCase {
     r.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0)).withOffset(CGVector(dx: -3, dy: r.frame.height / 2)).tap()
     XCTAssertTrue((r.value(forKey: "hasKeyboardFocus") as? Bool) == true, "the right edge of the reps field focuses it")
     el("keyboard-done").tap()
-    // Nothing ticked: only "Tick all and save".
+    // Nothing ticked: as logged or all done, no "completed only".
     el("finish").tap()
-    var alert = app.alerts.firstMatch
-    XCTAssertTrue(shows(alert))
-    XCTAssertEqual(alert.staticTexts.firstMatch.label, "Nothing ticked yet")
-    XCTAssertTrue(alert.buttons["Tick all and save"].exists && !alert.buttons["Discard unfinished and save"].exists)
-    alert.buttons["Cancel"].firstMatch.tap()
+    XCTAssertTrue(shows(el("finish-as-logged")))
+    XCTAssertTrue(app.navigationBars["Nothing ticked yet"].exists)
+    XCTAssertTrue(el("finish-tick-all").exists && !el("finish-completed-only").exists && el("finish-discard").exists)
+    el("finish-cancel").tap()
+    XCTAssertTrue(el("finish-sheet").waitForNonExistence(timeout: 3))
     // Down to one set on exercise 0, then no Delete for it.
     let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tick-0-'"))
     while rows.count > 1 {
@@ -1076,12 +1075,11 @@ final class MyGymUITests: XCTestCase {
     // One ticked, more open: both answers.
     el("tick-0-0").tap()
     el("finish").tap()
-    alert = app.alerts.firstMatch
-    XCTAssertTrue(shows(alert))
-    XCTAssertTrue(alert.staticTexts.firstMatch.label.hasSuffix("still open"), alert.staticTexts.firstMatch.label)
-    XCTAssertTrue(alert.buttons["Tick all and save"].exists && alert.buttons["Discard unfinished and save"].exists)
+    XCTAssertTrue(shows(el("finish-completed-only")))
+    XCTAssertTrue(app.navigationBars.matching(NSPredicate(format: "identifier ENDSWITH 'still open'")).firstMatch.exists)
+    XCTAssertTrue(el("finish-as-logged").exists && el("finish-tick-all").exists)
     shot("Finish, part ticked")
-    alert.buttons["Discard unfinished and save"].tap()
+    el("finish-completed-only").tap()
     XCTAssertTrue(shows(el("summary-done"), 5)); el("summary-done").tap()
     // An empty workout: saved as it is.
     XCTAssertTrue(shows(el("quick-start")) || { for _ in 0..<6 { app.swipeUp() }; return el("quick-start").exists }())
@@ -1089,12 +1087,10 @@ final class MyGymUITests: XCTestCase {
     if shows(app.navigationBars["Add exercise"], 2) { app.navigationBars["Add exercise"].buttons["Cancel"].tap() }   // it opens on the picker
     XCTAssertTrue(shows(el("finish")))
     el("finish").tap()
-    alert = app.alerts.firstMatch
-    XCTAssertTrue(shows(alert))
-    XCTAssertEqual(alert.staticTexts.firstMatch.label, "Save this workout?")
-    XCTAssertTrue(alert.buttons["Save"].exists, alert.debugDescription)
+    XCTAssertTrue(shows(el("finish-save")))
+    XCTAssertTrue(app.navigationBars["Save this workout?"].exists && el("finish-discard").exists)
     shot("Finish, empty")
-    alert.buttons["Save"].tap()
+    el("finish-save").tap()
     XCTAssertTrue(shows(el("summary-done"), 5), "an empty workout saves")
   }
 
@@ -1116,7 +1112,7 @@ final class MyGymUITests: XCTestCase {
     el("entry-note").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "narrow")
     el("exercise-done").tap()
     el("tick-0-0").tap()
-    save("Discard unfinished and save")
+    save("Save completed sets only")
     XCTAssertTrue(shows(el("summary-done"), 5)); el("summary-done").tap()
     // A tab tapped while the summary is still sliding away is dropped (native; round 1's navigation notes): wait.
     XCTAssertTrue(el("summary-done").waitForNonExistence(timeout: 3))
@@ -1169,7 +1165,7 @@ final class MyGymUITests: XCTestCase {
     tab("History"); tab("Workout")
     el("resume").tap(); XCTAssertTrue(shows(el("screen.workout")))
     el("tick-0-0").tap()
-    save("Discard unfinished and save")
+    save("Save completed sets only")
     XCTAssertTrue(shows(el("summary-done"), 5)); el("summary-done").tap()
     XCTAssertTrue(shows(el("screen.home")))
   }
@@ -1264,8 +1260,8 @@ final class MyGymUITests: XCTestCase {
     XCUIDevice.shared.appearance = .light
     Thread.sleep(forTimeInterval: 1)
     el("finish").press(forDuration: 2.5)   // held: the recording's pressed frame; let go: the question
-    XCTAssertTrue(shows(app.alerts.firstMatch))
-    app.alerts.firstMatch.buttons["Cancel"].tap()
+    XCTAssertTrue(shows(el("finish-cancel")))
+    el("finish-cancel").tap()
     XCTAssertTrue(shows(el("screen.workout")))
     XCTAssertEqual(app.textFields["w-0-0"].value as? String, "42", "cancel keeps the workout and its numbers")
     XCTAssertNotNil(stateDoc(dir)["active"] as? [String: Any])
@@ -1511,7 +1507,7 @@ final class MyGymUITests: XCTestCase {
           XCUIDevice.shared.press(.home); app.activate(); snap("workout, after background")
           if go(el("finish"), "finish dialog") {
             snap("finish dialog")
-            app.alerts.firstMatch.buttons["Discard unfinished and save"].tap()
+            if shows(el("finish-completed-only")) { el("finish-completed-only").tap() } else { el("finish-tick-all").tap() }
             if shows(el("summary-done"), 5) { Thread.sleep(forTimeInterval: 1); snap("summary") ; el("summary-done").tap() }
           }
         }
@@ -1795,5 +1791,163 @@ final class MyGymUITests: XCTestCase {
     XCTAssertTrue(shows(el("prev-0-0-R")))
     XCTAssertTrue(el("prev-0-0-L").label.hasPrefix("20 kg × 8 ↘"), el("prev-0-0-L").label)
     XCTAssertEqual(el("prev-0-0-R").label, "17.5 kg × 6 ↘ 12.5×6")
+  }
+
+  // MARK: 015 — Finish: as logged, the source routine, Discard
+
+  /// Pull Day today, cut to its first two exercises with two working sets each and no warm-ups.
+  private func launchWithTwoExercises() -> (dir: String, rid: String) {
+    let dir = launchWithPullToday()
+    app.terminate()
+    let url = URL(fileURLWithPath: dir).appendingPathComponent("state.json")
+    var doc = stateDoc(dir)
+    var routines = doc["routines"] as! [[String: Any]]
+    routines[0]["ex"] = (routines[0]["ex"] as! [[String: Any]]).prefix(2).map { e -> [String: Any] in
+      var e = e; e["sets"] = 2; e["warmupSets"] = 0; e["mode"] = "reps"; e["side"] = nil; return e
+    }
+    doc["routines"] = routines
+    try! JSONSerialization.data(withJSONObject: doc).write(to: url)
+    app.launch()
+    XCTAssertTrue(shows(el("start-today")))
+    return (dir, routines[0]["id"] as! String)
+  }
+  private func routineEx(_ dir: String, _ rid: String) -> [[String: Any]] {
+    ((stateDoc(dir)["routines"] as? [[String: Any]])?.first { ($0["id"] as? String) == rid }?["ex"] as? [[String: Any]]) ?? []
+  }
+  private func lastWorkout(_ d: [String: Any]) -> [[Bool]] {
+    let es = ((d["workouts"] as? [[String: Any]])?.last?["entries"] as? [[String: Any]]) ?? []
+    return es.map { (($0["sets"] as? [[String: Any]]) ?? []).map { ($0["done"] as? Bool) == true } }
+  }
+  /// The request's session: a third set on the first exercise, its first set ticked, the second exercise left open.
+  private func addSetTickFirst() {
+    XCTAssertTrue(shows(el("add-set-0")))
+    el("add-set-0").tap()
+    XCTAssertTrue(shows(el("tick-0-2")))
+    el("tick-0-0").tap()
+  }
+
+  /// Finish as logged with one set ticked; then the routine update with Mark all done, seen in the next session; then
+  /// Save completed sets only. Each checked against the saved rows, the first after a relaunch and in History.
+  func testFinishAsLoggedAndTheRoutineUpdate() throws {
+    let (dir, rid) = launchWithTwoExercises()
+    let before = (stateDoc(dir)["workouts"] as? [Any])?.count ?? 0
+    let ex0 = routineEx(dir, rid)
+    el("start-today").tap()
+    addSetTickFirst()
+    el("finish").tap()
+    XCTAssertTrue(shows(el("finish-as-logged")))
+    XCTAssertTrue(el("finish-tick-all").exists && el("finish-completed-only").exists && el("finish-discard").exists)
+    let toggle = app.switches["finish-update"]
+    XCTAssertTrue(toggle.exists, "a routine workout with a structural change offers the update")
+    XCTAssertEqual(toggle.value as? String, "0", "off unless turned on")
+    XCTAssertTrue(el("finish-preview-0").label.contains("2 → 3 sets"), el("finish-preview-0").label)
+    shot("Finish")
+    el("finish-as-logged").tap()
+    XCTAssertTrue(shows(el("summary-done"), 5)); el("summary-done").tap()
+    XCTAssertTrue(el("summary-done").waitForNonExistence(timeout: 5))
+    var saved = waitForDisk(dir) { (($0["workouts"] as? [Any])?.count ?? 0) == before + 1 }
+    XCTAssertEqual(lastWorkout(saved), [[true, false, false], [false, false]], "every exercise and set, as logged")
+    XCTAssertEqual(routineEx(dir, rid).map { $0["sets"] as? Int }, ex0.map { $0["sets"] as? Int }, "the routine as it was")
+    app.terminate(); app.launch()
+    XCTAssertTrue(shows(el("start-today")))
+    XCTAssertFalse(el("resume").exists, "no running workout")
+    saved = stateDoc(dir)
+    XCTAssertEqual(lastWorkout(saved), [[true, false, false], [false, false]], "the same after a relaunch")
+    XCTAssertTrue(saved["active"] == nil || saved["active"] is NSNull)
+    tab("History")
+    let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workout-'")).firstMatch
+    XCTAssertTrue(shows(card)); card.tap()
+    XCTAssertTrue(shows(el("detail-open-1")), "an open set says so")
+    XCTAssertEqual(el("detail-open-1").label, "Not done")
+    shot("History, as logged")
+    app.navigationBars.buttons.firstMatch.tap()
+    // With the update: Mark all done; the routine gets its third set, the open second exercise stays.
+    tab("Workout")
+    XCTAssertTrue(shows(el("start-today"))); el("start-today").tap()
+    addSetTickFirst()
+    el("finish").tap()
+    XCTAssertTrue(shows(toggle))
+    toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    XCTAssertEqual(toggle.value as? String, "1")
+    shot("Finish, update on")
+    el("finish-tick-all").tap()
+    XCTAssertTrue(shows(el("summary-done"), 5)); el("summary-done").tap()
+    XCTAssertTrue(el("summary-done").waitForNonExistence(timeout: 5))
+    saved = waitForDisk(dir) { (($0["workouts"] as? [Any])?.count ?? 0) == before + 2 }
+    XCTAssertEqual(lastWorkout(saved), [[true, true, true], [true, true]])
+    XCTAssertEqual(routineEx(dir, rid).map { $0["sets"] as? Int }, [3, 2], "structure only")
+    XCTAssertEqual(routineEx(dir, rid).map { $0["id"] as? String }, ex0.map { $0["id"] as? String })
+    // The next session has three sets on the first exercise; Save completed sets only keeps the one ticked.
+    XCTAssertTrue(shows(el("start-today"))); el("start-today").tap()
+    XCTAssertTrue(shows(el("tick-0-2")) && !el("tick-0-3").exists && el("tick-1-1").exists && !el("tick-1-2").exists)
+    el("tick-0-0").tap()
+    el("finish").tap()
+    XCTAssertTrue(shows(el("finish-completed-only")))
+    XCTAssertFalse(app.switches["finish-update"].exists, "no structural change, no update offered")
+    el("finish-completed-only").tap()
+    XCTAssertTrue(shows(el("summary-done"), 5)); el("summary-done").tap()
+    saved = waitForDisk(dir) { (($0["workouts"] as? [Any])?.count ?? 0) == before + 3 }
+    XCTAssertEqual(lastWorkout(saved), [[true]])
+  }
+
+  /// Discard from Finish (Cancel keeps everything; with the routine update on, confirm leaves nothing behind) and from
+  /// the title's menu with nothing ticked; then an empty workout. History, routine and rotation untouched; no session
+  /// after a relaunch.
+  func testDiscardFromFinishAndFromTheTitle() throws {
+    let (dir, _) = launchWithTwoExercises()
+    let before = stateDoc(dir)
+    func untouched(_ why: String) {
+      let d = stateDoc(dir)
+      XCTAssertTrue(d["active"] == nil || d["active"] is NSNull, why)
+      for k in ["workouts", "routines", "queue", "rotation", "exWeights"] {
+        XCTAssertEqual(d[k] as? NSObject, before[k] as? NSObject, "\(k): \(why)")
+      }
+    }
+    el("start-today").tap()
+    addSetTickFirst()
+    cell("r-0-1", "7"); el("keyboard-done").tap()
+    el("finish").tap()
+    XCTAssertTrue(shows(el("finish-discard"))); el("finish-discard").tap()
+    let confirm = app.alerts["Discard this workout?"]
+    XCTAssertTrue(shows(confirm))
+    XCTAssertTrue(confirm.buttons["Keep working out"].exists && confirm.buttons["Discard workout"].exists)
+    shot("Discard confirmation")
+    confirm.buttons["Keep working out"].tap()
+    XCTAssertTrue(shows(el("tick-0-2")), "still working out")
+    XCTAssertEqual(el("tick-0-0").value as? String, "Done"); XCTAssertEqual(app.textFields["r-0-1"].value as? String, "7")
+    // With the routine update chosen, then Discard: nothing saved, nothing updated.
+    el("finish").tap()
+    XCTAssertTrue(shows(app.switches["finish-update"]))
+    app.switches["finish-update"].coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    el("finish-discard").tap()
+    XCTAssertTrue(shows(confirm)); confirm.buttons["Discard workout"].tap()
+    XCTAssertTrue(shows(el("start-today")))
+    XCTAssertFalse(el("resume").exists, "no running-workout bar")
+    untouched("discard from Finish")
+    // Nothing ticked, from the title's menu: Keep, then Discard.
+    el("start-today").tap()
+    XCTAssertTrue(shows(el("workout-menu"))); el("workout-menu").tap()
+    XCTAssertTrue(shows(el("discard"))); el("discard").tap()
+    XCTAssertTrue(shows(confirm)); confirm.buttons["Keep working out"].tap()
+    XCTAssertTrue(shows(el("tick-0-0")))
+    el("workout-menu").tap(); el("discard").tap()
+    XCTAssertTrue(shows(confirm)); confirm.buttons["Discard workout"].tap()
+    XCTAssertTrue(shows(el("start-today"))); XCTAssertFalse(el("resume").exists)
+    untouched("discard from the title")
+    // An empty workout.
+    XCTAssertTrue(shows(el("quick-start")) || { for _ in 0..<6 { app.swipeUp() }; return el("quick-start").exists }())
+    el("quick-start").tap()
+    if shows(app.navigationBars["Add exercise"], 2) { app.navigationBars["Add exercise"].buttons["Cancel"].tap() }
+    el("finish").tap()
+    XCTAssertTrue(shows(el("finish-save")) && el("finish-discard").exists && !app.switches["finish-update"].exists)
+    shot("Finish, empty workout")
+    el("finish-discard").tap()
+    XCTAssertTrue(shows(confirm)); confirm.buttons["Discard workout"].tap()
+    XCTAssertFalse(el("resume").waitForExistence(timeout: 2))
+    untouched("discard an empty workout")
+    app.terminate(); app.launch()
+    XCTAssertTrue(shows(el("screen.home")))
+    XCTAssertFalse(el("resume").waitForExistence(timeout: 2), "no session after a relaunch")
+    untouched("after a relaunch")
   }
 }

@@ -422,9 +422,17 @@ extension Trait where Self == OracleTimeZone { static var oracleTimeZone: Self {
       }
       var o = JS.objectOf(S); o["active"] = .object(a); return o
     }
-    func finished(_ f: Live.Finished?) -> JSON {
+    /// The web's save drops an exercise with nothing done; iOS's "Finish as logged" keeps it (docs/audits 015), and with
+    /// it the superset tags and hold times that follow. That one workout is compared as the web builds it from the
+    /// same session (buildCompletedWorkout without keepOpen); the rest of the result as it is.
+    func finished(_ f: Live.Finished?, _ S: Obj, now: Double) -> JSON {
       guard let f else { return .null }
-      return .object(["state": .object(f.state), "workout": .object(f.workout), "prs": .array(f.prs), "e1prs": .array(f.e1prs.map(JSON.object))])
+      let A = S["active"]
+      var web = Session.buildCompletedWorkout(A, end: Session.sessionEnd(A, now: now), prs: f.prs)
+      web["vol"] = .num(History.workoutVolume(.object(web)))
+      var state = f.state
+      state["workouts"] = .array(JS.arrayOf(state["workouts"]).map { $0 == .object(f.workout) ? .object(web) : $0 })
+      return .object(["state": .object(state), "workout": .object(web), "prs": .array(f.prs), "e1prs": .array(f.e1prs.map(JSON.object))])
     }
     try Parity.check("live", [
       "setField": { c in JSON(Live.setField(A(c), c.int(1), c.int(2), c.str(3), c.arg(4))) },
@@ -435,8 +443,8 @@ extension Trait where Self == OracleTimeZone { static var oracleTimeZone: Self {
         let t = Live.toggle(A(c), c.int(1), c.int(2), side: c.arg(3)?.string, now: JS.number(c.arg(4)))
         return .object(["active": .object(t.active), "checked": .bool(t.checked), "exerciseDone": .bool(t.exerciseDone), "workoutDone": .bool(t.workoutDone)])
       },
-      "finishAll": { c in finished(Live.finish(tickedAll(c.arg(0), now: JS.number(c.arg(1))), now: JS.number(c.arg(1)))) },
-      "finishAsIs": { c in finished(Live.finish(JS.objectOf(c.arg(0)), now: JS.number(c.arg(1)))) },
+      "finishAll": { c in let S = tickedAll(c.arg(0), now: JS.number(c.arg(1))); return finished(Live.finish(S, now: JS.number(c.arg(1))), S, now: JS.number(c.arg(1))) },
+      "finishAsIs": { c in let S = JS.objectOf(c.arg(0)); return finished(Live.finish(S, now: JS.number(c.arg(1))), S, now: JS.number(c.arg(1))) },
       "markAllSetsDone": { c in Live.markAllSetsDone(A(c))["entries"] ?? .null },
     ])
   }

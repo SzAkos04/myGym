@@ -151,9 +151,9 @@ import Testing
     let empty = Live.finishPrompt(a([]))
     #expect(empty.choices == [.save] && !empty.message.contains("ticked"))
     let none = Live.finishPrompt(a([open, open]))
-    #expect(none.choices == [.tickAll] && !none.message.contains("leave them out"))
+    #expect(none.choices == [.asLogged, .tickAll] && none.title == "Nothing ticked yet")   // 015: as logged works with no ticks
     let partial = Live.finishPrompt(a([done, open]))
-    #expect(partial.choices == [.tickAll, .dropUnfinished] && partial.title == "1 set still open")
+    #expect(partial.choices == [.asLogged, .tickAll, .dropUnfinished] && partial.title == "1 set still open")
     let all = Live.finishPrompt(a([done, done]))
     #expect(all.choices == [.save] && all.message == "Every set is ticked.")
   }

@@ -278,6 +278,11 @@ private struct WorkoutDetail: View {
                 Text(History.previousText(s, cfg, unit: store.doc.unit, speedUnit: Labels.speedUnitOf(store.S), locale: .current, effort: true)).monospacedDigit()
                   .accessibilityIdentifier("detail-line-\(k)")
                   .foregroundStyle(WorkoutModel.hasCompletedWork(s) ? .primary : .secondary)
+                // A set saved open says so in words, not only in grey (Finish as logged).
+                if let mark = History.openMark(s) {
+                  Spacer()
+                  Text(mark).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("detail-open-\(k)")
+                }
               }
             }
             if JS.truthy(e["note"]) { Text(JS.string(e["note"])).font(.subheadline).foregroundStyle(.secondary) }
