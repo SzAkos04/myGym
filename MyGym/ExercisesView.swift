@@ -163,10 +163,6 @@ struct ExerciseDetail: View {
       if let i = session, let entry {
         Section {
           if let plan = entry["target"]?["note"]?.string, !plan.isEmpty { Text(plan) }
-          // Why today's numbers are what they are (the progression's words), kept here off the workout's rows.
-          if let why = entry["plan"]["why"]?.array, let first = why.first?.string {
-            Text(WorkoutView.fill(first, why)).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("progression-why")
-          }
           if History.modeOf(WorkoutView.cfg(entry)) != "cardio" {
             Button("Add a warm-up set") { store.addWarmup(i) }.frame(minHeight: 44).accessibilityIdentifier("add-warmup-\(i)")
           }

@@ -27,7 +27,8 @@ struct LogView: View {
     .navigationTitle("History")
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
-        Button("Calendar") { calendar = true }.foregroundStyle(Theme.accent).accessibilityIdentifier("open-calendar")
+        // The primary ink (white in dark mode, near-black in light), like every other toolbar word.
+        Button("Calendar") { calendar = true }.foregroundStyle(Color.primary).accessibilityIdentifier("open-calendar")
       }
     }
     .sheet(isPresented: $calendar) { CalendarSheet().environment(store) }
@@ -54,7 +55,7 @@ private struct WorkoutCardLink: View {
 
 /// Its name and day; how long, the volume, the records; then each exercise with the working sets done and the best
 /// set of that workout (not last time's: that is the live workout's Previous).
-private struct WorkoutCard: View {
+struct WorkoutCard: View {
   @Environment(GymStore.self) private var store
   @Environment(\.dynamicTypeSize) private var dynamicType
   let w: JSON
@@ -70,9 +71,10 @@ private struct WorkoutCard: View {
       HStack(spacing: 16) {
         if mins > 0 { Label("\(mins)m", systemImage: "clock.fill") }
         if JS.number(w["vol"]) > 0 { Label(Stats.volumeText(JS.number(w["vol"]), unit: store.doc.unit, locale: .current), systemImage: "scalemass.fill") }
-        if prs > 0 { Label("\(prs) \(prs == 1 ? "PR" : "PRs")", systemImage: "trophy.fill") }
       }
       .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+      // Records stand out: the trophy and the count in the accent (4.5:1 as text in both themes), never grey.
+      if prs > 0 { RecordsBadge(count: prs) }
       if !lines.isEmpty {
         if dynamicType.isAccessibilitySize {
           // At the largest sizes each exercise takes the width, its best set under it.
@@ -247,11 +249,12 @@ private struct StrengthRow: View {
   }
 }
 
-/// One saved workout: every exercise with its sets as the web writes them; it can be deleted.
-private struct WorkoutDetail: View {
+/// One saved workout: every exercise with its sets as the web writes them; it can be deleted (not from Saved).
+struct WorkoutDetail: View {
   @Environment(GymStore.self) private var store
   @Environment(\.dismiss) private var dismiss
   let key: String
+  var canDelete = true
   @State private var confirmDelete = false
 
   var body: some View {
@@ -263,8 +266,12 @@ private struct WorkoutDetail: View {
           LabeledContent("Session", value: Today.sessionLine(w))
           if JS.truthy(w["note"]) { Text(JS.string(w["note"])) }
         }
+        // What this workout set a record in, first: each exercise with the load that set it.
+        if !JS.arrayOf(w["prs"]).isEmpty {
+          Section { EarnedRecords(w: w) } header: { RecordsBadge(count: JS.arrayOf(w["prs"]).count).textCase(nil) }
+        }
         ForEach(Array(JS.arrayOf(w["entries"]).enumerated()), id: \.offset) { _, e in
-          Section(Today.exerciseName(e["id"])) {
+          Section {
             let cfg: JSON = { var c = JS.objectOf(e["target"]); c["id"] = e["id"]; return .object(c) }()
             let sets = JS.arrayOf(e["sets"])
             ForEach(Array(sets.enumerated()), id: \.offset) { k, s in
@@ -286,6 +293,14 @@ private struct WorkoutDetail: View {
               }
             }
             if JS.truthy(e["note"]) { Text(JS.string(e["note"])).font(.subheadline).foregroundStyle(.secondary) }
+          } header: {
+            HStack(spacing: 6) {
+              Text(Today.exerciseName(e["id"]))
+              if JS.arrayOf(w["prs"]).contains(e["id"] ?? .null) {
+                Label("PR", systemImage: "trophy.fill").font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent)
+                  .accessibilityLabel("Personal record")
+              }
+            }
           }
         }
       }
@@ -293,14 +308,48 @@ private struct WorkoutDetail: View {
     .navigationTitle(JS.string(w?["name"]).isEmpty ? "Workout" : JS.string(w?["name"]))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button("Delete", role: .destructive) { confirmDelete = true }.frame(minWidth: 44, minHeight: 44)
+      if canDelete { ToolbarItem(placement: .topBarTrailing) {
+        // Red on sight, not only by role: the app tints toolbar words with the primary ink.
+        Button("Delete", role: .destructive) { confirmDelete = true }
+          .foregroundStyle(Color(.systemRed)).tint(Color(.systemRed)).frame(minWidth: 44, minHeight: 44)
           .accessibilityLabel("Delete workout").accessibilityIdentifier("delete-workout")
-      }
+      } }
     }
     .alert("Delete this workout?", isPresented: $confirmDelete) {
       Button("Delete", role: .destructive) { store.apply([Sync.removeOp("workouts", key)]); dismiss() }
       Button("Cancel", role: .cancel) {}
     } message: { Text("It goes from every device. Records it set stay as they were.") }
+  }
+}
+
+/// "2 PRs" with a trophy, in the accent: on a History card, a workout's detail and the Saved summary.
+struct RecordsBadge: View {
+  let count: Int
+  var body: some View {
+    Label(count == 1 ? "1 PR" : "\(count) PRs", systemImage: "trophy.fill")
+      .font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.accent)
+      .accessibilityLabel(count == 1 ? "1 personal record" : "\(count) personal records")
+      .accessibilityIdentifier("records-badge")
+  }
+}
+
+/// The records a saved workout set (its `prs`, as Finish wrote them): each exercise and the heaviest load it lifted
+/// there. Shared by the workout's detail and the Saved summary.
+struct EarnedRecords: View {
+  @Environment(GymStore.self) private var store
+  let w: JSON
+  var body: some View {
+    ForEach(Array(JS.arrayOf(w["prs"]).enumerated()), id: \.offset) { _, id in
+      let e = JS.arrayOf(w["entries"]).first { $0["id"] == id }
+      let best = History.bestWeightForEntry(e)
+      HStack(spacing: 10) {
+        Image(systemName: "trophy.fill").foregroundStyle(Theme.accent).accessibilityHidden(true)
+        Text(Today.exerciseName(id)).frame(maxWidth: .infinity, alignment: .leading)
+        if best > 0 { Text("\(Labels.local(best, .current)) \(store.doc.unit)").monospacedDigit().foregroundStyle(.secondary) }
+      }
+      .accessibilityElement(children: .combine)
+      .accessibilityLabel("Record, \(Today.exerciseName(id))\(best > 0 ? ", \(Labels.local(best, .current)) \(store.doc.unit)" : "")")
+      .accessibilityIdentifier("record-\(JS.string(id))")
+    }
   }
 }

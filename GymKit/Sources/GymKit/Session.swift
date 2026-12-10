@@ -7,21 +7,30 @@ public enum Session {
 
   public static func startsFromLast(_ st: JSON?) -> Bool { st["startFrom"] == .string("last") }
 
-  /// One planned exercise built for today: its prescription, its rows, its target. `{ target, plan, sets, planned, carried? }`
+  /// One planned exercise built for today: `{ target, plan, sets, planned }`. Targets are manual (audit 021): the
+  /// rows are the routine's own numbers, or with "start from last time" each working set's Previous (the same set
+  /// last time, its done sides only), the plan wherever there is none. Nothing adds weight or reps: a stored
+  /// progression policy (`prog`, `excludeFromProgression`, a routine's policy) is kept in the document and not read.
+  /// Warm-ups, back-off steps, drops and failure plans are built on top, as before.
   public static func buildPlannedEntry(_ stored: JSON?, _ cfg: JSON?, _ routine: JSON?, noProg: Bool = false) -> Obj {
     let meaning = Dumbbells.dbLoadFor(stored, cfg)
     let st = Dumbbells.historyAs(stored, cfg["id"], meaning)
-    let plan: Obj = noProg ? ["policy": .string("off"), "kind": .string("off")] : Progression.nextPrescription(st, cfg, routine)
+    let plan: Obj = ["policy": .string("off"), "kind": .string("off")]
     let mode = History.modeOf(cfg)
     let step = mode == "reps" ? Progression.weightIncrement(cfg, st["unit"]) : Exercises.defaultIncrement(cfg["id"], st["unit"])
-    let planReps = !startsFromLast(st)
     let owned = mode == "reps" ? Dumbbells.ownedWeightsFor(st, cfg) : nil
     let ramp: JSON = owned.map { .array($0.map(JSON.num)) } ?? .num(step)
     let backoffStep = mode == "reps" && JS.truthy(Backoff.backoffStepOf(cfg, st["unit"])) ? step : 0
-    var opts: Obj = ["step": ramp, "useTarget": .bool(plan["kind"] == .string("off")), "planReps": .bool(planReps)]
+    // The routine's rows (its weight, else last time's weight unchanged; its reps and seconds), work sets only.
+    var noWarm = JS.objectOf(cfg); noWarm["warmupSets"] = nil
+    var opts: Obj = ["step": ramp, "useTarget": .bool(true), "planReps": .bool(true)]
     opts["rid"] = routine["id"]
-    let built = Progression.applyPrescription(History.buildSets(st, cfg, opts), plan, step: ramp, floor: .num(History.barFloor(st, cfg["id"])))
-    let rows = backoffStep != 0 ? Backoff.applyBackoff(built, .num(backoffStep)) : built
+    var work = History.buildSets(st, .object(noWarm), opts)
+    if startsFromLast(st) { work = fromLast(st, cfg, work) }
+    var rows = work
+    let floor = JSON.num(History.barFloor(st, cfg["id"]))
+    for _ in 0..<History.warmupCount(cfg) { rows = History.insertWarmupRow(rows, mode, cfg, step: ramp, floor: floor) }
+    if backoffStep != 0 { rows = Backoff.applyBackoff(rows, .num(backoffStep)) }
     let sets: [JSON]
     switch Plates.dropGrid(st, cfg) {
     case .fn(let f): sets = History.applyIntensifierPlan(rows, cfg, gridFn: f)
@@ -29,14 +38,40 @@ public enum Session {
     }
     var target = JS.objectOf(cfg)
     if meaning != "as" { target["dbLoad"] = .string(meaning) }
-    for k in ["weight", "reps", "sec", "sets"] where !JS.isNullish(plan[k]) { target[k] = plan[k] }
-    if case .array? = plan["rowReps"] { target["rowReps"] = plan["rowReps"] } else { target["rowReps"] = nil }
+    target["rowReps"] = nil
     target["backoffStep"] = backoffStep != 0 ? .num(backoffStep) : nil
-    let carried = !planReps && plan["kind"] != .string("off") && JS.isNullish(plan["reps"]) && mode == "reps"
-      && rows.contains { !WorkoutModel.isWarmupRow($0) && $0["r"] != cfg["reps"] }
-    var out: Obj = ["target": .object(target), "plan": .object(plan), "sets": .array(sets), "planned": .object(Progression.plannedOf(cfg))]
-    if carried { out["carried"] = .bool(true) }
-    return out
+    return ["target": .object(target), "plan": .object(plan), "sets": .array(sets), "planned": .object(Progression.plannedOf(cfg))]
+  }
+
+  /// "Start from last time", literally: each working row takes its Previous's numbers (History.previousRows, the
+  /// k-th working set of the newest earlier session logged the same way). A per-side set takes each side that was
+  /// done and keeps the plan for a side left open; a set not done then, or no earlier session, keeps the plan.
+  static func fromLast(_ st: JSON?, _ cfg: JSON?, _ work: [JSON]) -> [JSON] {
+    var probe = JS.objectOf(cfg); probe["sets"] = .array(work); probe["target"] = cfg ?? .null
+    let prev = History.previousRows(st, .object(probe), active: nil)
+    return work.indices.map { i in
+      guard i < prev.count, let p = prev[i]?.row else { return work[i] }
+      var row = JS.objectOf(work[i])
+      if WorkoutModel.isSideSet(work[i]) {
+        let from = WorkoutModel.isSideSet(p) ? p : .object(WorkoutModel.makeSideSet(p))
+        let both = WorkoutModel.isSideSet(p) ? nil : from
+        var sides = JS.objectOf(row["sides"])
+        for k in ["L", "R"] {
+          let s = from["sides"][k]
+          guard both != nil || s["done"] == .bool(true) else { continue }
+          var side = JS.objectOf(sides[k])
+          for f in ["w", "r"] where !JS.isNullish(s[f]) { side[f] = s[f] }
+          sides[k] = .object(side)
+        }
+        row["sides"] = .object(sides)
+        return .object(WorkoutModel.syncSideAggregate(.object(row)))
+      }
+      // The fields this kind of row has (a timed row has no reps, a cardio row no weight), plus an incline.
+      for f in ["w", "r", "sec", "min", "speed", "incline"] where !JS.isNullish(p[f]) && (row.keys.contains(f) || f == "incline") {
+        row[f] = p[f]
+      }
+      return .object(row)
+    }
   }
 
   /// The plan an entry was built from (what "Edit exercise" opens on): its target with the plan's own numbers.

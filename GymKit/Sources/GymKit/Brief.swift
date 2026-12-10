@@ -1,37 +1,10 @@
 import Foundation
 
-/// Home's briefing and progress tiles: what goes up today, the last session, recent records, the most trained
+/// Home's briefing and progress tiles: the last session, recent records, the most trained
 /// lifts' estimated 1RM over the last weeks, the bodyweight trend and the month's training days.
 extension Today {
   public static func greeting(hour: Int) -> String {
     (4..<12).contains(hour) ? "Good morning" : (12..<18).contains(hour) ? "Good afternoon" : "Good evening"
-  }
-
-  public struct Up: Equatable, Sendable { public let id: String; public let from, to: Double; public let text: String }
-
-  /// The weighted exercises of these routines that are planned heavier than their last session ("+5 kg → 75").
-  /// The weight an exercise is set to next time: what Session.buildPlannedEntry puts in its target (`plan.weight`,
-  /// else the plan's own), read in the meaning its dumbbell weights are logged in, without building its rows.
-  /// About ten times cheaper per exercise, which Home pays on every draw.
-  public static func nextWeight(_ S: JSON?, _ cfg: JSON?, _ routine: JSON?) -> Double {
-    let st = Dumbbells.historyAs(S, cfg["id"], Dumbbells.dbLoadFor(S, cfg))
-    let plan = Progression.nextPrescription(st, cfg, routine)
-    return JS.number(JS.isNullish(plan["weight"]) ? cfg["weight"] : plan["weight"])
-  }
-
-  public static func goesUp(_ S: JSON?, _ routineIds: [JSON]) -> [Up] {
-    let unit = S["unit"]?.string ?? "kg"
-    var out: [Up] = []
-    for r in JS.arrayOf(S["routines"]) where routineIds.contains(r["id"] ?? .null) {
-      for cfg in JS.arrayOf(r["ex"]) where History.modeOf(cfg) == "reps" {
-        let to = nextWeight(S, cfg, r)
-        guard let last = History.lastEntryFor(S, cfg["id"], r["id"]) else { continue }
-        let from = History.bestWeightForEntry(.object(last))
-        guard from > 0, to > from, !out.contains(where: { $0.id == JS.string(cfg["id"]) }) else { continue }
-        out.append(Up(id: JS.string(cfg["id"]), from: from, to: to, text: "+\(num(to - from)) \(unit) → \(num(to))"))
-      }
-    }
-    return out
   }
 
   public struct Last: Equatable, Sendable { public let name: String; public let daysAgo: Int; public let mins: Int; public let volume: Double; public let records: Int }

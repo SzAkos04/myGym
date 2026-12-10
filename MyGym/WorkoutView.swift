@@ -16,6 +16,8 @@ struct WorkoutView: View {
   /// What the Finish sheet chose, done once it has gone (a save opens the summary, Discard its confirmation).
   @State private var pending: Pending?
   enum Pending: Equatable { case finish(Live.FinishMode, update: Set<String>), discard }
+  /// A cover shown or closed without its slide: Finish's card appears in place over the workout.
+  static func instantly(_ f: () -> Void) { var t = Transaction(); t.disablesAnimations = true; withTransaction(t, f) }
 
   var body: some View {
     Group {
@@ -29,6 +31,7 @@ struct WorkoutView: View {
       SummaryView(finished: item.finished, unit: store.doc.unit, state: store.finishSave, retry: store.documentUnreadable ? nil : { store.retrySave() }) {
         store.summary = nil; shown = false
       }
+      .environment(store)
     }
   }
 
@@ -135,7 +138,9 @@ struct WorkoutView: View {
         }
       }
     }
-    .sheet(isPresented: $confirmFinish, onDismiss: {
+    // Finish: a compact card over the whole workout, its toolbar included (not a full-height list). The choice runs
+    // once the card has gone; the first one made is the one run, a second tap while it closes changes nothing.
+    .fullScreenCover(isPresented: $confirmFinish, onDismiss: {
       let p = pending
       pending = nil
       switch p {
@@ -144,10 +149,11 @@ struct WorkoutView: View {
       case nil: break
       }
     }) {
-      FinishSheet(prompt: Live.finishPrompt(a), preview: RoutineUpdate.preview(store.S, a)) { choice in
-        if pending == nil { pending = choice }   // a second tap while it closes changes nothing
-        confirmFinish = false
+      FinishCard(prompt: Live.finishPrompt(a), preview: RoutineUpdate.preview(store.S, a)) { choice in
+        if pending == nil { pending = choice }
+        Self.instantly { confirmFinish = false }
       }
+      .presentationBackground(.clear)
     }
     // One confirmation for both ways in (the title's menu and Finish). Nothing is saved, nothing else is touched.
     .alert("Discard this workout?", isPresented: $confirmDiscard) {
@@ -169,7 +175,7 @@ struct WorkoutView: View {
           .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).accessibilityLabel("Elapsed time")
       }
       ToolbarItem(placement: .topBarTrailing) {
-        Button("Finish") { confirmFinish = true }.buttonStyle(FinishButton()).accessibilityIdentifier("finish")
+        Button("Finish") { Self.instantly { confirmFinish = true } }.buttonStyle(FinishButton()).accessibilityIdentifier("finish")
       }
       // The toolbar's glass capsule drew a second, blurred oval around the green shape: this item has none.
       .sharedBackgroundVisibility(.hidden)
@@ -191,15 +197,7 @@ struct WorkoutView: View {
   }
   static let dash = "—"
 
-  /// "Every rep last time. {0} {1} more." with its numbers.
-  static func fill(_ s: String, _ parts: [JSON]) -> String {
-    var out = s
-    for (k, v) in parts.dropFirst().enumerated() {
-      let text = v.number.map { Today.num($0, decimals: 2) } ?? JS.string(v)
-      out = out.replacingOccurrences(of: "{\(k)}", with: text)
-    }
-    return out
-  }
+
 }
 
 private struct IndexItem: Identifiable { let i: Int; var id: Int { i } }
@@ -302,7 +300,8 @@ private struct SetLine: View {
   /// The Set column is a 44-point target (its number's menu, the whole cell); what shows is a smaller, softly rounded
   /// chip in its middle, so the number weighs no more than the weight and reps beside it.
   static let numberWidth: CGFloat = 44, cellWidth: CGFloat = 64, tickWidth: CGFloat = 44, gap: CGFloat = 8
-  static let chip = CGSize(width: 32, height: 28)
+  /// The number's chip: as tall as a weight or reps cell's paint (34), so a row reads as one line of a table.
+  static let chip = CGSize(width: 36, height: 34)
   static func actionName(_ a: Live.SetAction) -> String {
     switch a { case .makeWarmup: "Make warm-up"; case .makeWork: "Count as working set"; case .addDrop: "Add drop" }
   }
@@ -319,11 +318,12 @@ private struct SetLine: View {
   /// The set's number on its chip: W1, W2 for warm-ups.
   private var badge: some View {
     let warm = WorkoutModel.isWarmupRow(row)
-    return Text(number).font(.subheadline.weight(.semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+    // The cells' type (body, semibold) and corner, so the number weighs what the weight and reps beside it weigh.
+    return Text(number).font(.body.weight(.semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.6)
       .foregroundStyle(warm ? Theme.accent : .primary)
-      .padding(.horizontal, 4)
+      .padding(.horizontal, 3)
       .frame(minWidth: Self.chip.width, maxWidth: Self.numberWidth - 4, minHeight: Self.chip.height)
-      .background(warm ? Theme.accent.opacity(0.14) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .background(warm ? Theme.accent.opacity(0.14) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
       .frame(width: Self.numberWidth, height: 44)
   }
 
@@ -691,53 +691,96 @@ private struct RestLine: View {
   }
 }
 
-/// After Finish: whether the workout is on this phone yet (Saving…, Saved, or Not saved with Try again), how long, how
-/// many sets, the volume, the records. "Saved" and the success buzz only once the write holding it has succeeded;
-/// until then the finished workout is kept in memory (and in History), and a failed write can be tried again.
+/// After Finish: whether the workout is on this phone yet (Saving…, Saved, or Not saved with Try again), then the
+/// workout as History shows it (its card: name, day, time, volume, records, each exercise's best set), a tap opening
+/// its sets, and its records a tap away. The stars and the success buzz come once, only after the write holding it has
+/// succeeded; until then the workout is kept in memory (and in History), and a failed write can be tried again.
 private struct SummaryView: View {
+  @Environment(GymStore.self) private var store
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let finished: Live.Finished
   let unit: String
   let state: GymStore.SaveState?
   let retry: (() -> Void)?
   let done: () -> Void
+  @State private var celebrated = false
+  @State private var lit = false
 
   var body: some View {
     let w = JSON.object(finished.workout)
-    let vol = JS.number(w["vol"])
+    let key = Sync.workoutKey(w)
+    let completed = JS.arrayOf(w["entries"]).contains { e in JS.arrayOf(e["sets"]).contains { !WorkoutModel.isWarmupRow($0) && WorkoutModel.hasCompletedWork($0) } }
+    let records = JS.arrayOf(w["prs"]).count + finished.e1prs.count
     NavigationStack {
-      List {
-        if state == .failed {
-          Section {
-            Text("Not saved on this phone yet: it could not write the file. The workout is kept while the app stays open.")
-              .foregroundStyle(.red).accessibilityIdentifier("summary-not-saved")
-            if let retry { Button("Try again", action: retry).frame(minHeight: 44).accessibilityIdentifier("summary-retry") }
+      ScrollView {
+        VStack(spacing: 16) {
+          if state == .saved { stars }
+          VStack(spacing: 4) {
+            Text(Self.title(state)).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader).accessibilityIdentifier("summary-state")
+            Text(Self.line(state, completed: completed)).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
           }
-        }
-        Section {
-          Text("\(Today.num(vol)) \(unit)").font(.largeTitle.weight(.bold).monospacedDigit())
-            .accessibilityIdentifier("summary-volume")
-          Text("volume · \(Today.sessionLine(w))").foregroundStyle(.secondary).accessibilityIdentifier("summary-line")
-        }
-        if !finished.prs.isEmpty || !finished.e1prs.isEmpty {
-          Section("Records") {
-            ForEach(Array(finished.prs.enumerated()), id: \.offset) { _, id in Text(Today.exerciseName(id)) }
-            ForEach(Array(finished.e1prs.enumerated()), id: \.offset) { _, r in
-              Text("\(Today.exerciseName(r["id"])) · est. 1RM \(Today.num(JS.number(r["est"]))) \(unit)")
+          if state == .failed {
+            VStack(spacing: 8) {
+              Text("Not saved on this phone yet: it could not write the file. The workout is kept while the app stays open.")
+                .foregroundStyle(Color(.systemRed)).accessibilityIdentifier("summary-not-saved")
+              if let retry { Button("Try again", action: retry).buttonStyle(SecondaryButton()).accessibilityIdentifier("summary-retry") }
             }
           }
+          // The workout's card, History's own: a tap opens its sets.
+          NavigationLink { WorkoutDetail(key: key, canDelete: false) } label: { WorkoutCard(w: w).contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .disabled(!store.doc.workouts.contains { Sync.workoutKey($0) == key })
+            .accessibilityHint("Shows every set")
+            .accessibilityIdentifier("summary-card")
+          // The exact volume as logged (the card rounds it to tonnes past 1000) and the session's time and sets.
+          HStack(spacing: 6) {
+            Text("Volume \(Today.num(JS.number(w["vol"]))) \(unit)").accessibilityIdentifier("summary-volume")
+            Text("·").accessibilityHidden(true)
+            Text(Today.sessionLine(w)).accessibilityIdentifier("summary-line")
+          }
+          .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+          if records > 0 {
+            NavigationLink { SummaryRecords(w: w, e1prs: finished.e1prs, unit: unit) } label: {
+              HStack {
+                RecordsBadge(count: records)
+                Spacer()
+                Text("See records").font(.subheadline.weight(.semibold))
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+              }
+              .padding(14).frame(minHeight: 44)
+              .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("summary-records")
+          }
         }
+        .padding(16)
       }
-      .listStyle(.plain)
-      .navigationTitle(Self.title(state))
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .principal) { Text(Self.title(state)).font(.headline).accessibilityIdentifier("summary-state") } }
       .safeAreaInset(edge: .bottom) {
         Button("Done", action: done).buttonStyle(PrimaryButton()).accessibilityIdentifier("summary-done").padding()
       }
     }
-    .onChange(of: state, initial: true) { _, s in if s == .saved { UINotificationFeedbackGenerator().notificationOccurred(.success) } }
+    .onChange(of: state, initial: true) { _, s in
+      guard s == .saved, !celebrated else { return }
+      celebrated = true
+      UINotificationFeedbackGenerator().notificationOccurred(.success)
+      if reduceMotion { lit = true } else { withAnimation(.spring(duration: 0.5, bounce: 0.4)) { lit = true } }
+    }
     .accessibilityElement(children: .contain)  // a container: its own id must not replace the buttons' ids
     .accessibilityIdentifier("summary")
+  }
+
+  /// Three stars, the middle one larger, in the accent: restrained, and still with Reduce Motion (no bounce).
+  private var stars: some View {
+    HStack(alignment: .bottom, spacing: 10) {
+      ForEach([0, 1, 2], id: \.self) { k in
+        Image(systemName: "star.fill").font(k == 1 ? .largeTitle : .title2).foregroundStyle(Theme.accent)
+          .scaleEffect(lit ? 1 : 0.6).opacity(lit ? 1 : 0)
+      }
+    }
+    .padding(.top, 8)
+    .accessibilityHidden(true)
   }
 
   static func title(_ s: GymStore.SaveState?) -> String {
@@ -747,6 +790,40 @@ private struct SummaryView: View {
     case .demo?: "Finished (demo, not saved)"
     case .pending?, nil: "Saving…"
     }
+  }
+  static func line(_ s: GymStore.SaveState?, completed: Bool) -> String {
+    switch s {
+    case .saved?: completed ? "Workout complete. Nice work." : "Saved, with no sets completed."
+    case .failed?: "Try again below."
+    case .demo?: "Demo data is not kept."
+    case .pending?, nil: "Writing it to this phone."
+    }
+  }
+}
+
+/// The records a just-saved workout set: its PRs (History's) and any estimated 1RM records, each with its load.
+private struct SummaryRecords: View {
+  let w: JSON
+  let e1prs: [Obj]
+  let unit: String
+  var body: some View {
+    List {
+      if !JS.arrayOf(w["prs"]).isEmpty { Section("Heaviest weight") { EarnedRecords(w: w) } }
+      if !e1prs.isEmpty {
+        Section("Estimated 1RM") {
+          ForEach(Array(e1prs.enumerated()), id: \.offset) { _, r in
+            HStack(spacing: 10) {
+              Image(systemName: "trophy.fill").foregroundStyle(Theme.accent).accessibilityHidden(true)
+              Text(Today.exerciseName(r["id"])).frame(maxWidth: .infinity, alignment: .leading)
+              Text("\(Today.num(JS.number(r["est"]))) \(unit)").monospacedDigit().foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+          }
+        }
+      }
+    }
+    .navigationTitle("Records")
+    .accessibilityIdentifier("screen.records")
   }
 }
 
@@ -805,12 +882,16 @@ struct TapTarget: LabelStyle {
   }
 }
 
-/// Finish: how the open sets are saved, the source routine updated or not (off unless turned on), or the whole
-/// workout discarded. Each choice is handed back and run once the sheet has gone.
-private struct FinishSheet: View {
+/// Finish, as a compact card centred over the workout: the save choices that apply, then (only when the workout
+/// changed a routine's structure) an optional second step to update those routines, each off until switched on,
+/// "Keep original" a tap. Continue workout goes back; Discard asks once more. At large text the card scrolls inside
+/// the screen and VoiceOver stays in it.
+private struct FinishCard: View {
   let prompt: Live.FinishPrompt
   let preview: RoutineUpdate.Preview
   let choose: (WorkoutView.Pending?) -> Void
+  /// The save chosen, waiting for the routine step (nil: still choosing how to save).
+  @State private var chosen: Live.FinishMode?
   /// The routines chosen for an update, by id: each its own switch, all off to begin with.
   @State private var update: Set<String> = []
 
@@ -839,49 +920,94 @@ private struct FinishSheet: View {
   }
 
   var body: some View {
-    NavigationStack {
-      List {
-        if !preview.changes.isEmpty {
-          Section {
-            // One switch per routine the workout changed, its changes under it.
-            ForEach(Array(preview.changes.enumerated()), id: \.offset) { k, c in
-              let rid = JS.string(c.rid)
-              Toggle(isOn: Binding(get: { update.contains(rid) }, set: { if $0 { update.insert(rid) } else { update.remove(rid) } })) {
-                Text("Update \(c.name)")
-              }
-              .accessibilityIdentifier(preview.changes.count == 1 ? "finish-update" : "finish-update-\(k)")
-              VStack(alignment: .leading, spacing: 4) {
-                ForEach(c.lines, id: \.self) { Text($0).font(.subheadline).foregroundStyle(.secondary) }
-              }
-              .accessibilityElement(children: .combine)
-              .accessibilityIdentifier("finish-preview-\(k)")
-            }
-          } header: { Text(preview.changes.count == 1 ? "Routine" : "Routines") } footer: {
-            Text(update.isEmpty ? "Off: the routines stay as they are." : "Only the changes of the routines switched on go in; weights, reps and ticks stay in this workout.")
-          }
-        }
-        if !preview.stale.isEmpty {
-          Section { Text("\(preview.stale.joined(separator: " and ")) changed since you started, so it stays as it is.").font(.subheadline).foregroundStyle(.secondary) }
-        }
-        Section {
-          ForEach(Array(prompt.choices.enumerated()), id: \.offset) { k, c in
-            Button { choose(.finish(Self.mode(c), update: update)) } label: {
-              Text(Self.label(c)).font(k == 0 ? .headline : .body).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-            }
-            .accessibilityIdentifier(Self.id(c))
-          }
-        } footer: { Text(prompt.message) }
-        Section {
-          Button(role: .destructive) { choose(.discard) } label: {
-            Label("Discard workout", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-          }
-          .accessibilityIdentifier("finish-discard")
-        } footer: { Text("Nothing of this workout is saved.") }
+    ZStack {
+      // The workout stays visible, dimmed; a tap outside is "Continue workout".
+      Color.black.opacity(0.5).ignoresSafeArea()
+        .onTapGesture { choose(nil) }
+        .accessibilityHidden(true)
+      ViewThatFits(in: .vertical) {
+        content
+        ScrollView { content }.scrollBounceBehavior(.basedOnSize)
       }
-      .navigationTitle(prompt.title)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choose(nil) }.accessibilityIdentifier("finish-cancel") } }
+      .frame(maxWidth: 380)
+      // Raised: white in light mode, the elevated grey in dark (black on the black workout lost its edges).
+      .background(Color(UIColor { $0.userInterfaceStyle == .dark ? .secondarySystemBackground : .systemBackground }),
+                  in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color(.separator), lineWidth: 0.5))
+      .shadow(color: .black.opacity(0.2), radius: 24, y: 8)
+      .padding(.horizontal, 20).padding(.vertical, 40)
+      .accessibilityElement(children: .contain)
+      .accessibilityAddTraits(.isModal)   // VoiceOver stays in the card
+      .accessibilityIdentifier("finish-sheet")
     }
-    .accessibilityIdentifier("finish-sheet")
+  }
+
+  private var content: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if let chosen { routineStep(chosen) } else { saveStep }
+    }
+    .padding(20)
+  }
+
+  @ViewBuilder private var saveStep: some View {
+    Text(prompt.title).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+    if !prompt.message.isEmpty { Text(prompt.message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+    ForEach(Array(prompt.choices.enumerated()), id: \.offset) { k, c in
+      Button(Self.label(c)) {
+        let m = Self.mode(c)
+        if preview.changes.isEmpty { choose(.finish(m, update: [])) } else { chosen = m }
+      }
+      .modifier(ChoiceStyle(primary: k == 0))
+      .accessibilityIdentifier(Self.id(c))
+    }
+    if !preview.stale.isEmpty {
+      Text("\(preview.stale.joined(separator: " and ")) changed since you started, so it stays as it is.")
+        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+    Divider()
+    Button { choose(nil) } label: { Text("Continue workout").frame(maxWidth: .infinity, minHeight: 44) }
+      .accessibilityIdentifier("finish-cancel")
+    Button(role: .destructive) { choose(.discard) } label: {
+      Label("Discard workout", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 44)
+    }
+    .foregroundStyle(Color(.systemRed))
+    .accessibilityIdentifier("finish-discard")
+  }
+
+  /// The workout changed a routine's structure: update it, or keep it as it is. Weights and reps never go back.
+  @ViewBuilder private func routineStep(_ m: Live.FinishMode) -> some View {
+    Text(preview.changes.count == 1 ? "Update the routine?" : "Update the routines?").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+    Text("This workout changed how a routine is built. Switch on the ones to change; weights, reps and ticks stay in this workout only.")
+      .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    ForEach(Array(preview.changes.enumerated()), id: \.offset) { k, c in
+      let rid = JS.string(c.rid)
+      VStack(alignment: .leading, spacing: 4) {
+        Toggle(isOn: Binding(get: { update.contains(rid) }, set: { if $0 { update.insert(rid) } else { update.remove(rid) } })) {
+          Text(c.name).font(.headline)
+        }
+        .frame(minHeight: 44)
+        .accessibilityIdentifier(preview.changes.count == 1 ? "finish-update" : "finish-update-\(k)")
+        VStack(alignment: .leading, spacing: 2) {
+          ForEach(c.lines, id: \.self) { Text($0).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("finish-preview-\(k)")
+      }
+      .padding(12)
+      .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+    Button(update.isEmpty ? "Save, keep the original" : "Save and update") { choose(.finish(m, update: update)) }
+      .modifier(ChoiceStyle(primary: true))
+      .accessibilityIdentifier("finish-confirm")
+    Button { chosen = nil; update = [] } label: { Text("Back").frame(maxWidth: .infinity, minHeight: 44) }
+      .accessibilityIdentifier("finish-back")
+  }
+}
+
+/// A Finish choice: the first one filled with the accent, the rest quiet, every one full width and 44 points or more.
+private struct ChoiceStyle: ViewModifier {
+  let primary: Bool
+  func body(content: Content) -> some View {
+    if primary { content.buttonStyle(PrimaryButton()) } else { content.buttonStyle(SecondaryButton()) }
   }
 }

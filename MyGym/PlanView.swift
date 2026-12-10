@@ -26,42 +26,48 @@ struct PlanView: View {
       Section {
         if owner == .external {
           // A coach's pass is not this app's to switch off: text, not a control.
-          Text("Rotation · Externally managed").font(.subheadline).foregroundStyle(.secondary).frame(minHeight: 44)
-            .accessibilityIdentifier("plan-mode-locked")
+          LabeledContent("Schedule", value: "Cyclic · Externally managed").accessibilityIdentifier("plan-mode-locked")
         } else {
-          Picker("How you train", selection: Binding(get: { mode }, set: { setMode($0) })) {
-            Text("Weekly").tag("week")
-            Text("Cyclic").tag("rotation")
+          // One labeled menu, the whole row its button: the current mode on it, both modes inside with it checked
+          // (replaces the segmented picker).
+          Menu {
+            Picker("Schedule", selection: Binding(get: { mode }, set: { setMode($0) })) {
+              Text("Weekly").tag("week")
+              Text("Cyclic").tag("rotation")
+            }
+            .pickerStyle(.inline)
+          } label: {
+            HStack(spacing: 4) {
+              Text("Schedule").foregroundStyle(Color.primary)
+              Spacer()
+              Text(mode == "rotation" ? "Cyclic" : "Weekly")
+              Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(Theme.accent).contentShape(Rectangle())
           }
-          .pickerStyle(.segmented)
+          .accessibilityLabel("Schedule, \(mode == "rotation" ? "Cyclic" : "Weekly")")
           .accessibilityIdentifier("plan-mode")
         }
+        // Every routine, one tap away whatever the schedule's length: editing a routine is there, not in the schedule.
+        HStack {
+          NavigationLink { RoutinesList() } label: {
+            LabeledContent("My routines", value: "\(store.routines.count)")
+          }
+          .accessibilityIdentifier("my-routines")
+          Button { newRoutine = "" } label: { Image(systemName: "plus").font(.body.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
+            .buttonStyle(.borderless).foregroundStyle(Theme.accent)
+            .accessibilityLabel("New routine").accessibilityIdentifier("new-routine")
+        }
+        // The + is the row's own height (44): no list insets stacked on top of it.
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 8))
       }
-      .listRowSeparator(.hidden)
       if Rotation.queueRecovery(store.S) {
         Section {
           Text("This rotation couldn’t be read. Another device may have written it.").font(.subheadline).foregroundStyle(.secondary)
-          Button("Discard it", role: .destructive) { store.apply([op("discard", pass: store.doc.raw["queue"])]) }.frame(minHeight: 44).accessibilityIdentifier("discard-queue")
+          Button("Discard it", role: .destructive) { store.apply([op("discard", pass: store.doc.raw["queue"])]) }.accessibilityIdentifier("discard-queue")
         }
       }
       if mode == "rotation" { loop(owner) } else { week(Plan.order(store.S)) }
-      Section {
-        ForEach(Array(store.routines.enumerated()), id: \.offset) { _, r in
-          NavigationLink { RoutineEditor(id: JS.string(r["id"])) } label: {
-            VStack(alignment: .leading, spacing: 2) {
-              Text(JS.string(r["name"]))
-              Text("\(JS.arrayOf(r["ex"]).count) exercises").font(.subheadline).foregroundStyle(.secondary)
-            }
-            .frame(minHeight: 44)
-          }
-          .accessibilityIdentifier("routine-\(JS.string(r["id"]))")
-          .swipeActions { Button("Delete", role: .destructive) { deleting = r["id"] } }
-        }
-      } header: { Text("Routines") }
-      Section {
-        NavigationLink { ExercisesView() } label: { Text("Exercises").frame(minHeight: 44) }
-          .accessibilityIdentifier("open-exercises")
-      }
     }
     .listStyle(.plain)
     .environment(\.editMode, .constant(editingLoop && owner != .external ? .active : .inactive))
@@ -117,23 +123,6 @@ struct PlanView: View {
     let v = Rotation.queueView(store.S, today)
     let done = v.map { $0.items.count - $0.remaining.count } ?? 0
     let external = owner == .external
-    // The round at a glance: what is next, and how far this round is.
-    if let v, !v.waiting, !external, let next = v.items.first(where: { $0.state == "next" }) {
-      Section {
-        VStack(alignment: .leading, spacing: 4) {
-          HStack(alignment: .firstTextBaseline) {
-            Text("This round").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
-            Spacer()
-            Text("\(done) of \(v.items.count) done").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-          }
-          Text(next.name).font(.title2.weight(.bold))
-          Text("Up next").font(.subheadline).foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("this-round")
-        .listRowSeparator(.hidden)
-      }
-    }
     Section {
       if ids.isEmpty {
         Text("No rotation yet. Add routines in the order you want to train them. The first one you haven’t logged stays up next.")
@@ -146,7 +135,7 @@ struct PlanView: View {
             if item?.state == "done" { Image(systemName: "checkmark").font(.subheadline.weight(.bold)) }
             else { Text("\(k + 1)").font(.subheadline.weight(.semibold).monospacedDigit()) }
           }
-          .foregroundStyle(item?.state == "next" ? Color.white : item?.state == "done" ? Color.secondary : Color.primary)
+          .foregroundStyle(item?.state == "next" ? Theme.onAccent : item?.state == "done" ? Color.secondary : Color.primary)
           .frame(width: 28, height: 28)
           .background(item?.state == "next" ? Theme.accent : Color(.tertiarySystemFill), in: Circle())
           .accessibilityHidden(true)
@@ -167,8 +156,18 @@ struct PlanView: View {
       .onMove { from, to in var o = ids; o.move(fromOffsets: from, toOffset: to); setLoop(o) }
       .onDelete { at in var o = ids; o.remove(atOffsets: at); setLoop(o) }
     } header: {
-      HStack {
-        Text("The loop").font(.headline).foregroundStyle(Color(.label))
+      // The round and the loop as one group: its name, how far this round is, Edit and Add. "Up next" is the row's.
+      HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
+          Text(v == nil ? "The loop" : "This round").font(.headline).foregroundStyle(Color(.label))
+          if let v, !ids.isEmpty {
+            Text(v.waiting ? "Next round starts \(TodayView.shortDay(v.startsOn))" : "\(done) of \(v.items.count) done")
+              .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+          }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(roundLabel(v, ids: ids, done: done))
+        .accessibilityIdentifier("this-round")
         if external {
           Text("Externally managed").font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 3)
             .background(Color(.tertiarySystemFill), in: Capsule()).accessibilityIdentifier("external-tag")
@@ -194,25 +193,31 @@ struct PlanView: View {
       .foregroundStyle(Theme.accent)
     } footer: {
       if !ids.isEmpty {
-        Text(([v.map { $0.waiting ? "Next round starts \(TodayView.shortDay($0.startsOn))." : "\(done) of \($0.items.count) done this round." }]
-              + [external ? nil : editingLoop ? "Drag to reorder. Tap the minus to take one out." : "Trained out of order? Just pick another routine on Start Workout."])
-             .compactMap { $0 }.joined(separator: " "))
+        Text(external ? "" : editingLoop ? "Drag to reorder. Tap the minus to take one out." : "Trained out of order? Just pick another routine on Start Workout.")
           .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("loop-footer")
       }
     }
     Section {
       if external {
-        Button("Use this rotation") { adopting = Sync.passIdentity(store.S) }.foregroundStyle(Theme.accent).frame(minHeight: 44).accessibilityIdentifier("adopt")
+        Button("Use this rotation") { adopting = Sync.passIdentity(store.S) }.foregroundStyle(Theme.accent).accessibilityIdentifier("adopt")
       } else if v != nil {
         // Throws this round away and starts the saved loop again today.
-        Button("Start the loop over") { store.apply([op("newPass")]) }.foregroundStyle(Theme.accent).frame(minHeight: 44).accessibilityIdentifier("loop-restart")
+        Button("Start the loop over") { store.apply([op("newPass")]) }.foregroundStyle(Theme.accent).accessibilityIdentifier("loop-restart")
       } else if !Rotation.queueRecovery(store.S) && !ids.isEmpty {
-        Button("Start the loop") { store.apply([op("choose")]) }.foregroundStyle(Theme.accent).frame(minHeight: 44).accessibilityIdentifier("loop-start")
+        Button("Start the loop") { store.apply([op("choose")]) }.foregroundStyle(Theme.accent).accessibilityIdentifier("loop-start")
       }
     }
     // The weekdays that add a routine the loop does not have ride along beside it (effectiveRoutineIds).
     let extra = Plan.order(store.S).filter { wd in Plan.routineIds(store.S, wd).contains { !ids.contains($0) } }
     if !extra.isEmpty { week(extra, title: "Also on fixed days") }
+  }
+
+  /// The group's spoken summary: "This round, 2 of 8 done, up next Push Day" (or when the next one starts).
+  private func roundLabel(_ v: Rotation.View?, ids: [JSON], done: Int) -> String {
+    guard let v, !ids.isEmpty else { return "The loop" }
+    if v.waiting { return "This round, next round starts \(TodayView.shortDay(v.startsOn))" }
+    let next = v.items.first { $0.state == "next" }.map { ", up next \($0.name)" } ?? ""
+    return "This round, \(done) of \(v.items.count) done\(next)"
   }
 
   private func stateWord(_ item: Rotation.Item?, _ id: JSON) -> String {
@@ -239,9 +244,8 @@ struct PlanView: View {
   }
 }
 
-/// The Plan tab's toolbar, sheets and alerts.
+/// The Plan tab's sheets and alerts.
 private struct PlanChrome: ViewModifier {
-  @Environment(GymStore.self) private var store
   @Binding var day: Int?
   @Binding var newRoutine: String?
   @Binding var deleting: JSON?
@@ -249,15 +253,22 @@ private struct PlanChrome: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-    .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button { newRoutine = "" } label: { Image(systemName: "plus").frame(minWidth: 44, minHeight: 44) }
-          .accessibilityLabel("New routine").accessibilityIdentifier("new-routine")
-      }
-    }
     .accessibilityIdentifier("screen.plan")
     .navigationTitle("Plan")
     .sheet(item: Binding(get: { day.map(DayItem.init) }, set: { day = $0?.wd })) { item in DaySheet(wd: item.wd) }
+    .modifier(RoutineActions(newRoutine: $newRoutine, deleting: $deleting, opened: $opened))
+  }
+}
+
+/// New routine (named, then opened in the editor) and Delete routine (asks first): on Plan and on My routines.
+struct RoutineActions: ViewModifier {
+  @Environment(GymStore.self) private var store
+  @Binding var newRoutine: String?
+  @Binding var deleting: JSON?
+  @Binding var opened: String?
+
+  func body(content: Content) -> some View {
+    content
     .navigationDestination(item: $opened) { RoutineEditor(id: $0) }
     .alert("New routine", isPresented: Binding(get: { newRoutine != nil }, set: { if !$0 { newRoutine = nil } })) {
       TextField("Name", text: Binding(get: { newRoutine ?? "" }, set: { newRoutine = $0 })).accessibilityIdentifier("new-routine-name")
@@ -273,6 +284,42 @@ private struct PlanChrome: ViewModifier {
       Button("Delete", role: .destructive) { if let id = deleting { store.apply(Plan.deleteRoutineOps(store.S, JS.string(id))) } }
       Button("Cancel", role: .cancel) {}
     } message: { Text("It comes off every day of the week it is on; a day it had to itself becomes a rest day. Workouts you logged with it stay.") }
+  }
+}
+
+/// Every routine, from Plan's "My routines": a tap edits one (starting one is on Workout), swipe to delete, + makes one.
+struct RoutinesList: View {
+  @Environment(GymStore.self) private var store
+  @State private var newRoutine: String?
+  @State private var deleting: JSON?
+  @State private var opened: String?
+
+  var body: some View {
+    List {
+      if store.routines.isEmpty {
+        Text("No routines yet. Make one with +.").foregroundStyle(.secondary)
+      }
+      ForEach(Array(store.routines.enumerated()), id: \.offset) { _, r in
+        NavigationLink { RoutineEditor(id: JS.string(r["id"])) } label: {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(JS.string(r["name"]))
+            Text(Labels.count(JS.arrayOf(r["ex"]).count, "exercise", "exercises")).font(.subheadline).foregroundStyle(.secondary)
+          }
+        }
+        .accessibilityIdentifier("routine-\(JS.string(r["id"]))")
+        .swipeActions { Button("Delete", role: .destructive) { deleting = r["id"] } }
+      }
+    }
+    .listStyle(.plain)
+    .navigationTitle("My routines")
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button { newRoutine = "" } label: { Image(systemName: "plus") }
+          .accessibilityLabel("New routine").accessibilityIdentifier("new-routine-list")
+      }
+    }
+    .accessibilityIdentifier("screen.routines")
+    .modifier(RoutineActions(newRoutine: $newRoutine, deleting: $deleting, opened: $opened))
   }
 }
 
@@ -307,7 +354,7 @@ private struct DaySheet: View {
           }
         } footer: { Text(on.isEmpty ? "A rest day." : on.count > 1 ? "These run as one session." : "") }
         if !on.isEmpty {
-          Button("Make it a rest day", role: .destructive) { store.apply(Plan.setDayOps(wd, [])) }.frame(minHeight: 44)
+          Button("Make it a rest day", role: .destructive) { store.apply(Plan.setDayOps(wd, [])) }
         }
       }
       .navigationTitle(PlanView.dayNames[wd])
@@ -319,7 +366,7 @@ private struct DaySheet: View {
 }
 
 /// A routine: its name and exercises, each with its working sets beside it (− and +) and, a tap away, its reps, weight
-/// and progression. Edits are a draft until Save; Cancel drops them.
+/// and warm-ups. Edits are a draft until Save; Cancel drops them.
 struct RoutineEditor: View {
   @Environment(GymStore.self) private var store
   @Environment(\.dismiss) private var dismiss
@@ -369,9 +416,9 @@ struct RoutineEditor: View {
         }
         .onMove { from, to in edit { var ex = JS.arrayOf($0["ex"]); ex.move(fromOffsets: from, toOffset: to); $0["ex"] = .array(History.cleanupSg(ex)) } }
         .onDelete { set in edit { var ex = JS.arrayOf($0["ex"]); ex.remove(atOffsets: set); $0["ex"] = .array(History.cleanupSg(ex)) } }
-        Button("Add exercise") { adding = true }.frame(minHeight: 44)
+        Button("Add exercise") { adding = true }
           .accessibilityIdentifier("add-exercise")
-      } header: { Text("Exercises") } footer: { Text("− and + set the working sets for this routine only. Tap an exercise for its reps, weight and progression; swipe to remove; Edit to reorder.") }
+      } header: { Text("Exercises") } footer: { Text("− and + set the working sets for this routine only. Tap an exercise for its reps, weight and warm-ups; swipe to remove; Edit to reorder.") }
     }
     .navigationTitle(JS.string(d["name"]).isEmpty ? "Routine" : JS.string(d["name"]))
     .navigationBarTitleDisplayMode(.inline)
@@ -419,7 +466,7 @@ struct RoutineEditor: View {
     draft = d
   }
 
-  /// "8 reps · 60 kg" (with `sets`: "3 × 8 · 60 kg"). The progression is in the exercise's settings (tap it).
+  /// "8 reps · 60 kg" (with `sets`: "3 × 8 · 60 kg"): the targets a workout starts from, as set by hand.
   static func line(_ cfg: JSON, unit: String, sets: Bool = true) -> String {
     let mode = History.modeOf(cfg)
     let n = "\(RoutineDraft.workingSets(cfg))"   // the rows a workout starts with, never the raw number
@@ -428,8 +475,8 @@ struct RoutineEditor: View {
     case "cardio": parts = ["\(sets ? "\(n) × " : "")\(Labels.num(JS.truthy(cfg["min"]) ? cfg["min"] : .number(20))) min"]
     case "time": parts = ["\(sets ? "\(n) × " : "")\(History.fmtSec(JS.truthy(cfg["sec"]) ? cfg["sec"] : .number(45)))"]
     default:
-      let range = JS.gt(cfg["repsMin"], 0) && JS.number(cfg["repsMin"]) < JS.number(cfg["reps"]) ? "\(Labels.num(cfg["repsMin"]))–" : ""
-      parts = [sets ? "\(n) × \(range)\(Labels.num(cfg["reps"]))" : "\(range)\(Labels.num(cfg["reps"])) reps"]
+      // A rep range from an old progression policy is not shown: the workout starts at `reps`, nothing moves it.
+      parts = [sets ? "\(n) × \(Labels.num(cfg["reps"]))" : "\(Labels.num(cfg["reps"])) reps"]
     }
     if JS.gt(cfg["weight"], 0) { parts.append("\(History.isBw(cfg) ? "+" : "")\(Labels.num(cfg["weight"])) \(unit)") }
     if History.isPerSide(cfg) { parts.append("per side") }
@@ -437,15 +484,13 @@ struct RoutineEditor: View {
   }
 }
 
-/// One exercise of a routine: how it is logged and how it progresses (the web's exercise settings).
+/// One exercise of a routine: how it is logged and the targets it starts from. Targets are manual (audit 021): an old
+/// progression policy (`prog`, a rep range, a most-sets) stays in the document for the web and backups, unread here.
 struct ExerciseConfigSheet: View {
   @Environment(GymStore.self) private var store
   @Environment(\.dismiss) private var dismiss
   @State var cfg: Obj
   let save: (Obj) -> Void
-
-  static let policyNames = ["off": "No automatic progression", "linear": "Linear progression", "greyskull": "Greyskull LP",
-                            "double": "Double progression", "triple": "Triple progression", "time": "Add time"]
 
   var body: some View {
     let C: JSON = .object(cfg)
@@ -457,7 +502,6 @@ struct ExerciseConfigSheet: View {
           Picker("Logged as", selection: binding("mode", default: mode)) {
             Text("Weight × reps").tag("reps"); Text("Time").tag("time"); Text("Cardio").tag("cardio")
           }
-          .frame(minHeight: 44)
         }
         Section("Sets") {
           row("Sets", "sets", step: 1, min: 1)
@@ -469,26 +513,20 @@ struct ExerciseConfigSheet: View {
             row("Seconds", "sec", step: 5, min: 5)
             row("Added weight (\(unit))", "weight", step: Progression.weightIncrement(C, .string(unit)), min: 0)
           default:
-            row(Progression.policyFor(C, nil, mode) == "double" || Progression.policyFor(C, nil, mode) == "triple" ? "Reps, top of range" : "Reps", "reps", step: History.repStep(C), min: 1)
-            if ["double", "triple"].contains(Progression.policyFor(C, nil, mode)) { row("Reps, bottom of range", "repsMin", step: History.repStep(C), min: 1) }
-            if Progression.policyFor(C, nil, mode) == "triple" { row("Most sets", "setsMax", step: 1, min: 1) }
+            row("Reps", "reps", step: History.repStep(C), min: 1)
             row(History.isBw(C) ? "Added weight (\(unit))" : "Weight (\(unit))", "weight", step: Progression.weightIncrement(C, .string(unit)), min: 0)
             row("Warm-up sets", "warmupSets", step: 1, min: 0)
           }
         }
         if mode != "cardio" {
           Section {
-            Picker("Progression", selection: Binding(get: { Progression.policyFor(C, nil, mode) }, set: { v in cfg["prog"] = .string(v) })) {
-              ForEach(Progression.policiesFor[mode] ?? ["off"], id: \.self) { Text(Self.policyNames[$0] ?? $0).tag($0) }
-            }
-            .frame(minHeight: 44)
             if mode == "reps" { row("Weight step (\(unit))", "inc", step: 0.5, min: 0) }
-          } footer: { Text(mode == "reps" ? "A weight step of 0 uses the exercise's default." : "") }
+          } footer: { Text(mode == "reps" ? "What − and + change the weight by. 0 uses the exercise's default. Nothing changes your targets for you." : "Nothing changes your targets for you.") }
           Section {
-            Toggle("Per side", isOn: Binding(get: { History.isPerSide(C) }, set: { v in cfg["side"] = v ? .bool(true) : nil })).frame(minHeight: 44)
+            Toggle("Per side", isOn: Binding(get: { History.isPerSide(C) }, set: { v in cfg["side"] = v ? .bool(true) : nil }))
             if mode == "reps" {
-              Toggle("Bodyweight", isOn: Binding(get: { History.isBw(C) }, set: { v in cfg["bodyweight"] = .bool(v) })).frame(minHeight: 44)
-              Toggle("Last set to failure", isOn: Binding(get: { cfg["lastToFailure"] == .bool(true) }, set: { v in cfg["lastToFailure"] = v ? .bool(true) : nil })).frame(minHeight: 44)
+              Toggle("Bodyweight", isOn: Binding(get: { History.isBw(C) }, set: { v in cfg["bodyweight"] = .bool(v) }))
+              Toggle("Last set to failure", isOn: Binding(get: { cfg["lastToFailure"] == .bool(true) }, set: { v in cfg["lastToFailure"] = v ? .bool(true) : nil }))
             }
             row("Rest (seconds, 0: default)", "restSec", step: 15, min: 0)
           }

@@ -30,9 +30,11 @@ enum Parity {
   }
 
   /// Runs every case through `ports[name]` and reports each mismatch (at most 5 per function, with its input).
-  static func check(_ module: String, _ ports: [String: (ParityCase) -> JSON?]) throws {
+  /// `diverged`: functions the app deliberately no longer matches the web on (their goldens are not run).
+  static func check(_ module: String, _ ports: [String: (ParityCase) -> JSON?], diverged: Set<String> = []) throws {
     var table = try load(module)
     table["$setup"] = nil
+    for name in diverged { table[name] = nil }
     #expect(Set(table.keys) == Set(ports.keys), "functions without a port, or ports without goldens")
     for (name, cases) in table.sorted(by: { $0.key < $1.key }) {
       guard let port = ports[name] else { continue }
@@ -351,11 +353,6 @@ extension Trait where Self == OracleTimeZone { static var oracleTimeZone: Self {
     func pairs(_ v: JSON?) -> [Plates.Pair]? { v?.array?.map { Plates.Pair(w: JS.number($0["w"]), n: JS.number($0["n"])) } }
     func unitAt(_ a: JSON?, _ k: Int) -> [Int] { let u = units(entries(a)); return u.isEmpty ? [] : u[k % u.count] }
     try Parity.check("session", [
-      "buildPlannedEntry": { c in JSON(SS.buildPlannedEntry(c.arg(0), c.arg(1), c.arg(2), noProg: c.arg(3)["noProg"] == .bool(true))) },
-      "buildCombinedEntries": { c in
-        let r = SS.buildCombinedEntries(c.arg(0), c.arg(1))
-        return .object(["entries": .array(r.entries), "routineIds": .array(r.routineIds), "routines": .array(r.routines)])
-      },
       "plannedConfigOf": { JSON(SS.plannedConfigOf($0.arg(0))) },
       "deriveSessionName": { c in JSON(SS.deriveSessionName((c.arg(0)?.array ?? []).compactMap(\.string))) },
       "nextUnfinishedUnit": { c in SS.nextUnfinishedUnit(entries(c.arg(0)), units(entries(c.arg(0))), c.int(1)).map { JSON($0.map(Double.init)) } ?? .null },
@@ -408,7 +405,9 @@ extension Trait where Self == OracleTimeZone { static var oracleTimeZone: Self {
         let e = es[c.int(2) % es.count]
         return optObj(SS.is1RMRecord(c.arg(0), e["id"], e))
       },
-    ])
+    // Targets are manual since audit 021: a planned entry is the routine as written (or last time's sets), not the
+    // web's progression, so these goldens no longer apply. ManualTargetsTests covers them instead.
+    ], diverged: ["buildPlannedEntry", "buildCombinedEntries"])
   }
 
   @Test func live() throws {

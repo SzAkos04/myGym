@@ -15,16 +15,17 @@ public struct Launch: Sendable {
   }
 }
 
-/// The tab bar: four places, Workout first (selected on launch), then History, Plan and Settings. A running workout
-/// is a page over them, not a tab; the exercise library is reached from Plan, from every exercise and from the pickers.
+/// The tab bar: five places, Workout first (selected on launch), then History, Plan, Exercises and Settings. A running
+/// workout is a page over them, not a tab. The exercise library is its own tab (its own stack); pickers reuse it.
 public enum AppTab: String, CaseIterable, Sendable {
-  case today, log, plan, settings
+  case today, log, plan, exercises, settings
 
   public var title: String {
     switch self {
     case .today: "Workout"
     case .log: "History"
     case .plan: "Plan"
+    case .exercises: "Exercises"
     case .settings: "Settings"
     }
   }
@@ -35,6 +36,7 @@ public enum AppTab: String, CaseIterable, Sendable {
     case .today: "plus.circle"
     case .log: "clock"
     case .plan: "calendar"
+    case .exercises: "dumbbell"
     case .settings: "gearshape"
     }
   }

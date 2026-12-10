@@ -352,16 +352,15 @@ final class GymStore {
 
   /// What each exercise of a routine is set to next time: "60 kg · 3 × 8".
   func nextLine(_ cfg: JSON, routine: JSON) -> String {
-    let built = Session.buildPlannedEntry(S, cfg, routine)
-    let t = built["target"]
+    let built = JSON.object(Session.buildPlannedEntry(S, cfg, routine))
+    let f = Today.firstWork(built)   // the rows the workout opens with, as the preview shows them
     let mode = History.modeOf(cfg)
     let unit = doc.unit
-    if mode == "cardio" { return "\(Today.num(JS.number(t["min"] ?? .number(20)))) min" }
-    let sets = "\(History.setCount(t))"   // the sets it starts with: pairs for a timed per-side exercise
-    if mode == "time" { return "\(sets) × \(History.fmtSec(t["sec"]))" }
-    let w = JS.number(t["weight"])
-    let load = w > 0 ? "\(Today.num(w)) \(unit) · " : ""
-    return "\(load)\(sets) × \(Today.num(JS.number(t["reps"])))"
+    if mode == "cardio" { return "\(Today.num(f.min)) min" }
+    let sets = "\(History.setCount(built["target"]))"   // the sets it starts with: pairs for a timed per-side exercise
+    if mode == "time" { return "\(sets) × \(History.fmtSec(.num(f.sec)))" }
+    let load = f.w > 0 ? "\(Today.num(f.w)) \(unit) · " : ""
+    return "\(load)\(sets) × \(Today.num(f.r))"
   }
 }
 

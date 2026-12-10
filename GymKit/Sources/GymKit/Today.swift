@@ -68,17 +68,25 @@ extension Today {
     Session.buildCombinedEntries(S, .array([rid])).entries.map { e in
       let rows = JS.arrayOf(e["sets"])
       let u = RoutineUpdate.units(rows)
-      let t = e["target"]
-      let first = rows.first { !WorkoutModel.isWarmupRow($0) }
+      let f = firstWork(e)
       let target: String
-      switch History.modeOf(t) {
-      case "cardio": target = "\(num(JS.number(t["min"] ?? .number(20)))) min"
-      case "time": target = History.fmtSec(t["sec"]) + (first?["side"] != nil && first?["side"] != .null ? " each side" : "")
-      default:
-        let w = JS.number(t["weight"]), r = JS.number(t["reps"])
-        target = (r.isFinite && r > 0 ? "\(num(r))" : "") + (w > 0 ? " @ \(num(w)) \(unit)" : "")
+      switch History.modeOf(e["target"]) {
+      case "cardio": target = "\(num(f.min)) min"
+      case "time": target = History.fmtSec(.num(f.sec)) + (f.perSide ? " each side" : "")
+      default: target = (f.r.isFinite && f.r > 0 ? "\(num(f.r))" : "") + (f.w > 0 ? " @ \(num(f.w)) \(unit)" : "")
       }
       return PreviewItem(name: exerciseName(e["id"]), warm: u.warm, work: u.work, target: target)
     }
+  }
+
+  /// What a built entry's first working row starts at: Home and the preview show the rows the workout will open
+  /// with (the plan, or with "start from last time" last time's set), not the plan's numbers. A per-side set: its
+  /// left side; a timed pair: its left row.
+  public static func firstWork(_ e: JSON?) -> (w: Double, r: Double, sec: Double, min: Double, perSide: Bool) {
+    let row = JS.arrayOf(e["sets"]).first { !WorkoutModel.isWarmupRow($0) }
+    let one = WorkoutModel.isSideSet(row) ? row["sides"]["L"] : row
+    let timedSide = row["side"] != nil && row["side"] != .null
+    return (JS.number(one["w"]), JS.number(one["r"]), JS.number(row["sec"] ?? .number(45)), JS.number(row["min"] ?? .number(20)),
+            WorkoutModel.isSideSet(row) || timedSide)
   }
 }

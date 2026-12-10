@@ -21,14 +21,14 @@ struct SettingsView: View {
         } else {
           HStack { Text("Rest between sets"); Spacer(); rest.frame(width: 150) }
         }
+        // Single-line rows take the list's own 44-point minimum; a frame on top of it made them taller than the rest.
         Toggle("Rest timer after each set", isOn: Binding(get: { store.autoRest }, set: { store.autoRest = $0 }))
-          .frame(minHeight: 44).accessibilityIdentifier("settings-autorest")
+          .accessibilityIdentifier("settings-autorest")
         Picker("Planned sessions start from", selection: Binding(
           get: { store.doc.raw["startFrom"] == .string("last") ? "last" : "plan" },
           set: { store.apply([Sync.setOp("startFrom", .string($0))]) })) {
           Text("The plan's reps").tag("plan"); Text("Last time's reps").tag("last")
         }
-        .frame(minHeight: 44)
       }
       Section {
         LabeledContent("Weight unit", value: store.doc.unit)
@@ -36,15 +36,14 @@ struct SettingsView: View {
       Section("Data") {
         NavigationLink { SyncView(pushed: true) } label: {
           HStack { Text(store.connection == nil ? "Connect to your server" : "Sync"); Spacer(); if store.connection != nil { SyncStatusText().foregroundStyle(.secondary) } }
-            .frame(minHeight: 44)
         }
         .accessibilityIdentifier("settings-sync")
         // Only on a phone with no server, where the backup is the profile.
         if store.connection == nil && store.owner == nil && !store.demo {
-          Button("Import a backup") { importing = true }.frame(minHeight: 44).disabled(store.active != nil)
+          Button("Import a backup") { importing = true }.disabled(store.active != nil)
             .accessibilityIdentifier("menu-import")
         }
-        Button { export() } label: { Text("Export backup (JSON)").frame(minHeight: 44) }
+        Button("Export backup (JSON)") { export() }
           .accessibilityIdentifier("settings-export")
       }
       Section("About") {

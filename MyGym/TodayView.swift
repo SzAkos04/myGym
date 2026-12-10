@@ -10,6 +10,7 @@ struct TodayView: View {
   @State private var starting: JSON?
   /// Today's exercises, one by one with their numbers: folded away until "Show exercises".
   @State private var showAll = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var newRoutine: String?
   @State private var opened: String?
   @Environment(\.dynamicTypeSize) private var dynamicType
@@ -59,44 +60,59 @@ struct TodayView: View {
         let exercises = todays.flatMap { r in JS.arrayOf(r["ex"]).map { (r, $0) } }
         let sets = exercises.reduce(0) { $0 + RoutineDraft.workingSets($1.1) }
         Section {
-          VStack(alignment: .leading, spacing: 2) {
-            Group {
-              switch card?.kind {
-              case .cycle?: Text("Up next in your cycle · today")
-              case .waiting(let d)?: Text("Round done · next round starts \(Self.shortDay(d))")
-              default: Text("Today · \(Self.dayLine)")
+          // Today's routine as one unit: when, name, counts, Start, and its exercises opening right under it.
+          VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+              Group {
+                switch card?.kind {
+                case .cycle?: Text("Up next in your cycle · today")
+                case .waiting(let d)?: Text("Round done · next round starts \(Self.shortDay(d))")
+                default: Text("Today · \(Self.dayLine)")
+                }
               }
+              .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("today-when")
+              Text(Session.deriveSessionName(todays.map { JS.string($0["name"]) }) ?? "Workout").font(.title2.weight(.bold))
+                .accessibilityIdentifier("today-name")
+              Text("\(Labels.count(exercises.count, "exercise", "exercises")) · \(Labels.count(sets, "set", "sets"))")
+                .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("today-summary")
             }
-            .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("today-when")
-            Text(Session.deriveSessionName(todays.map { JS.string($0["name"]) }) ?? "Workout").font(.title2.weight(.bold))
-              .accessibilityIdentifier("today-name")
-            Text("\(Labels.count(exercises.count, "exercise", "exercises")) · \(Labels.count(sets, "set", "sets"))")
-              .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("today-summary")
-          }
-          .accessibilityElement(children: .combine)
-          .listRowSeparator(.hidden)
-          // Before the round's first day it is an early start, which counts for the new round.
-          Button(card.map { if case .waiting = $0.kind { return "Start early" }; return "Start" } ?? "Start") { start(today) }
-            .buttonStyle(PrimaryButton()).accessibilityIdentifier("start-today")
-            .listRowSeparator(.hidden)
-          // The whole prescription, one tap away.
-          DisclosureGroup(isExpanded: $showAll) {
-            ForEach(Array(exercises.enumerated()), id: \.offset) { k, pair in
-              HStack(alignment: .firstTextBaseline) {
-                Text(Today.exerciseName(pair.1["id"])).lineLimit(2)
+            .accessibilityElement(children: .combine)
+            // Before the round's first day it is an early start, which counts for the new round.
+            Button(card.map { if case .waiting = $0.kind { return "Start early" }; return "Start" } ?? "Start") { start(today) }
+              .buttonStyle(PrimaryButton()).accessibilityIdentifier("start-today")
+            // The whole prescription, one tap away, inside the same unit.
+            Button { withAnimation(reduceMotion ? nil : .default) { showAll.toggle() } } label: {
+              HStack {
+                Text(showAll ? "Hide exercises" : "Show exercises").font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(store.nextLine(pair.1, routine: pair.0))
-                  .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold)).rotationEffect(.degrees(showAll ? 180 : 0))
               }
-              // One element per exercise (a list row reads as one), named for the tests.
-              .accessibilityElement(children: .combine).accessibilityIdentifier("next-\(JS.string(pair.0["id"]))-\(k)")
+              .frame(minHeight: 44).contentShape(Rectangle())
             }
-          } label: {
-            // The id on the label: on the group it would name every row inside it too.
-            Text(showAll ? "Hide exercises" : "Show exercises").font(.subheadline.weight(.semibold)).accessibilityIdentifier("show-all")
+            .buttonStyle(.plain)
+            .accessibilityLabel(showAll ? "Hide exercises" : "Show exercises")
+            .accessibilityIdentifier("show-all")
+            if showAll {
+              VStack(spacing: 0) {
+                ForEach(Array(exercises.enumerated()), id: \.offset) { k, pair in
+                  if k > 0 { Divider() }
+                  HStack(alignment: .firstTextBaseline) {
+                    Text(Today.exerciseName(pair.1["id"])).lineLimit(2)
+                    Spacer()
+                    Text(store.nextLine(pair.1, routine: pair.0))
+                      .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                  }
+                  .padding(.vertical, 8)
+                  // One element per exercise, named for the tests.
+                  .accessibilityElement(children: .combine).accessibilityIdentifier("next-\(JS.string(pair.0["id"]))-\(k)")
+                }
+              }
+            }
           }
-          .frame(minHeight: 44)
+          .padding(16)
+          .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
           .listRowSeparator(.hidden)
+          .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
           Button("Start an Empty Workout") { start([]) }.buttonStyle(SecondaryButton()).accessibilityIdentifier("quick-start")
             .listRowSeparator(.hidden)
         }
@@ -327,10 +343,11 @@ private struct RoundRow: View {
                 HStack(spacing: 4) {
                   if item.state == "done" { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
                   Text(item.name).font(.subheadline.weight(.semibold))
-                  Text(word).font(.caption).foregroundStyle(item.state == "next" ? .white.opacity(0.9) : .secondary)
+                  // On the lit chip, the accent's own ink (black on dark mode's light orange, white on light mode's dark).
+                  Text(word).font(.caption).foregroundStyle(item.state == "next" ? Theme.onAccent : .secondary)
                 }
                 .padding(.horizontal, 12).frame(minHeight: 36)
-                .foregroundStyle(item.state == "next" ? Color.white : Color.primary)
+                .foregroundStyle(item.state == "next" ? Theme.onAccent : Color.primary)
                 .background(item.state == "next" ? Theme.accent : Color(.tertiarySystemFill), in: Capsule())
                 .frame(minHeight: 44).contentShape(Rectangle())
               }

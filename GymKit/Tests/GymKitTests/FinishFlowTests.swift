@@ -293,6 +293,37 @@ import Testing
     #expect(reopened.active == nil && reopened.doc.workouts.count == 1)
   }
 
+  /// Audit 021: a write that fails, Finish tapped again, then Try again twice: still one workout, one routine update and
+  /// one step of the rotation, on disk after a restart too.
+  @Test func aFailedThenRetriedFinishSavesUpdatesAndAdvancesOnce() {
+    let w = World()
+    let S = Self.doc()
+    let s = Self.store(w, S, Live.addSet(Self.begin(S), 0))
+    let before = s.doc.raw
+    w.disk.failWrites = ["state.json"]
+    s.finish(.asLogged, updateRoutines: Self.all)
+    s.flush()
+    #expect(s.finishSave == .failed)
+    let after = s.doc.raw
+    // The round counts the workouts saved since it began (its queue changes only when a round ends): one workout is
+    // one step, so the queue is the same and the workout count below is the rotation's step.
+    #expect(after["routines"] != before["routines"] && after["queue"] == before["queue"])
+    #expect(Rotation.queueRemaining(.object(after)) == [Self.Q], "one step: R done, Q left")
+    s.finish(.asLogged, updateRoutines: Self.all)   // a second tap on Finish while it was failing
+    s.retrySave(); s.flush()                          // still failing
+    #expect(s.finishSave == .failed)
+    w.disk.failWrites = []
+    s.retrySave(); s.retrySave(); s.flush()
+    #expect(s.finishSave == .saved)
+    #expect(s.doc.workouts.count == 1)
+    #expect(s.doc.raw["routines"] == after["routines"] && s.doc.raw["queue"] == after["queue"])
+    #expect(JS.arrayOf(Self.routine(s.doc.raw, Self.R)?["ex"]).first?["sets"] == .num(3))
+    let reopened = w.open()
+    #expect(reopened.active == nil && reopened.doc.workouts.count == 1)
+    #expect(reopened.doc.raw["queue"] == after["queue"] && reopened.doc.raw["routines"] == after["routines"])
+    #expect(Rotation.queueRemaining(.object(reopened.doc.raw)) == [Self.Q])
+  }
+
   @Test func discardLeavesHistoryRoutineAndRotationAsTheyWere() {
     let w = World()
     let S = Self.doc()
